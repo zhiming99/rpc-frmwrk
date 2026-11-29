@@ -3324,14 +3324,11 @@ global_var_type_set returns [ ObjPtr pTypeInfo ]
     : lsi=loc_var_spec_init
     { $pTypeInfo = $lsi.pTypeInfo; }
     | fta=fb_type_access
-    {{
-        // TODO: no FB-instance type node yet. Keep the name
-        // so a later pass can resolve it against symFunctionBlock
-        CParamList oParams;
-        oParams.Push( $fta.ctx->getText() );
-        oParams.Push( ( guint32 )RuleDerived_type_access );
-        $pTypeInfo = oParams.GetCfg();
-    }}
+    {
+        /* unreachable */
+        // TODO: make sure the ResolveSymbolicRef
+        // 
+    }
     ;
 
 // Config init

@@ -94,7 +94,6 @@ typedef enum
     // AST POU Declaration Nodes
     DECL_CLSID( CStProgramDecl ),
     DECL_CLSID( CStFunctionBlockDecl ),
-    DECL_CLSID( CStFunctionBlockHeaderNode ),
     DECL_CLSID( CStFunctionDecl ),
     DECL_CLSID( CStMethodDecl ),
 

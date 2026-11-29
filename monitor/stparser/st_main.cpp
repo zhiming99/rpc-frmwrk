@@ -131,7 +131,6 @@ static FactoryPtr InitClassFactory()
     // AST POU Declaration Nodes
     INIT_MAP_ENTRY( CStProgramDecl );
     INIT_MAP_ENTRY( CStFunctionBlockDecl );
-    INIT_MAP_ENTRY( CStFunctionBlockHeaderNode );
     INIT_MAP_ENTRY( CStFunctionDecl );
     INIT_MAP_ENTRY( CStMethodDecl );
 

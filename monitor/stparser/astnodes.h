@@ -37,21 +37,21 @@ namespace stc
 
 enum enumSymKind {
     symUnknown = 0,
-    symVariable,      // variable, incl. FB instances and vars with AT addresses
-    symEnumValue,     // enumerated value constant
-    symDataType,      // named data type from TYPE...END_TYPE
-    symProgram,
-    symFunctionBlock,
-    symFunction,
-    symMethod,
-    symInterface,
-    symNamespace,
-    symClass,
-    symProperty,
-    symAccess,
-    symResource,
-    symTask,
-    symNamedValue,   // named value, similiar to enum value
+    symVariable = 0x01,      // variable, incl. FB instances and vars with AT addresses
+    symEnumValue = 0x02,     // enumerated value constant
+    symDataType = 0x04,      // named data type from TYPE...END_TYPE
+    symProgram = 0x08,
+    symFunctionBlock = 0x10,
+    symFunction = 0x20,
+    symMethod = 0x40,
+    symInterface = 0x80,
+    symNamespace = 0x100,
+    symClass = 0x200,
+    symProperty = 0x400,
+    symAccess = 0x800,
+    symResource = 0x1000,
+    symTask = 0x2000,
+    symNamedValue = 0x4000,   // named value, similiar to enum value
 };
 
 // Forward declarations
@@ -69,8 +69,8 @@ using MemberInit=std::vector< std::pair< std::string, ObjPtr > > ;
 
 struct CStSymbolDeclNode : public CStAstNodeBase
 {
-    static stdstr m_strEmpty;
     typedef CStAstNodeBase super;
+
     CStSymbol* m_pSymbol;
     CStSymbolDeclNode() : super()
     {}
@@ -547,6 +547,7 @@ struct CStSubrangeListNode : public CStAstNodeBase
     typedef CStAstNodeBase super;
 
     std::vector< ObjPtr > m_vecRanges;  // CStSubrangeNode items
+    gint32 m_iDimCount = -1;    // for variable length array
 
     CStSubrangeListNode() : super()
     { SetClassId( clsid( CStSubrangeListNode ) ); }
@@ -1552,9 +1553,9 @@ struct CStPragmaStmt : public CStStmtNode
 /**
  * @brief Base class for POU declaration nodes
  */
-struct CStPouDeclNode : public CStAstNodeBase
+struct CStPouDeclNode : public CStTypeDeclNode
 {
-    typedef CStAstNodeBase super;
+    typedef CStTypeDeclNode super;
 
     enum enumPouType {
         ptProgram,
@@ -1563,7 +1564,6 @@ struct CStPouDeclNode : public CStAstNodeBase
     };
 
     enumPouType m_ePouType;
-    std::string m_strName;
 
     CStPouDeclNode() : super()
     {}
@@ -1612,6 +1612,7 @@ struct CStFunctionBlockDecl : public CStPouDeclNode
 
     enumModifier m_eModifier;
     std::string m_strExtends;
+    std::vector< ObjPtr > m_vecUsings;
     std::vector< ObjPtr > m_vecVariables;
     std::vector< ObjPtr > m_vecMethods;
     std::vector< ObjPtr > m_vecInputVars;
@@ -1625,29 +1626,6 @@ struct CStFunctionBlockDecl : public CStPouDeclNode
     CStFunctionBlockDecl() : super(),
         m_eModifier(fbmNone)
     { m_ePouType = ptFunctionBlock; SetClassId( clsid( CStFunctionBlockDecl ) ); }
-
-    virtual std::string GetNodeInfo() const override;
-};
-
-/**
- * @brief Transient accumulator for the function block header
- *
- * Holds the header information (name, modifier, EXTENDS and
- * IMPLEMENTS clauses) until the function_block rule builds the
- * final CStFunctionBlockDecl.
- */
-struct CStFunctionBlockHeaderNode : public CStAstNodeBase
-{
-    typedef CStAstNodeBase super;
-
-    std::string m_strName;
-    CStFunctionBlockDecl::enumModifier m_eModifier;
-    std::string m_strExtends;
-    std::vector< std::string > m_vecImplements;
-
-    CStFunctionBlockHeaderNode() : super(),
-        m_eModifier( CStFunctionBlockDecl::fbmNone )
-    { SetClassId( clsid( CStFunctionBlockHeaderNode ) ); }
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -1669,7 +1647,7 @@ struct CStFunctionDecl : public CStPouDeclNode
     std::vector< ObjPtr > m_vecTempVars;
 
     CStFunctionDecl() : super()
-    { m_ePouType = ptFunction; SetClassId( clsid( CStFunctionDecl ) ); }
+    { SetClassId( clsid( CStFunctionDecl ) ); }
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -1677,9 +1655,9 @@ struct CStFunctionDecl : public CStPouDeclNode
 /**
  * @brief Method declaration within function block
  */
-struct CStMethodDecl : public CStPouDeclNode
+struct CStMethodDecl : public CStTypeDeclNode
 {
-    typedef CStPouDeclNode super;
+    typedef CStTypeDeclNode super;
 
     enum enumAccessModifier {
         amPublic,
@@ -1704,7 +1682,7 @@ struct CStMethodDecl : public CStPouDeclNode
     CStMethodDecl() : super(),
         m_eAccessModifier(amPublic),
         m_bGlobalNamespace(false)
-    { m_ePouType = ptFunction; SetClassId( clsid( CStMethodDecl ) ); }
+    { SetClassId( clsid( CStMethodDecl ) ); }
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -1764,9 +1742,9 @@ struct CStNamespaceDecl : public CStScopeNodeDecl
 /**
  * @brief Interface declaration
  */
-struct CStInterfaceDecl : public CStAstNodeBase
+struct CStInterfaceDecl : public CStTypeDeclNode
 {
-    typedef CStAstNodeBase super;
+    typedef CStTypeDeclNode super;
 
     std::string m_strName;
     std::vector< ObjPtr > m_vecMethods;
@@ -2487,7 +2465,6 @@ REGISTER_AST_NODE( CStCaseStmt );
 REGISTER_AST_NODE( CStPragmaStmt );
 REGISTER_AST_NODE( CStProgramDecl );
 REGISTER_AST_NODE( CStFunctionBlockDecl );
-REGISTER_AST_NODE( CStFunctionBlockHeaderNode );
 REGISTER_AST_NODE( CStFunctionDecl );
 REGISTER_AST_NODE( CStMethodDecl );
 REGISTER_AST_NODE( CStNamespaceDecl );

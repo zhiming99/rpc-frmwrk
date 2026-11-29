@@ -54,12 +54,12 @@ static std::string JoinStrings(
 }
 
 
-stdstr CStSymbolDeclNode::m_strEmpty;
+static stdstr g_strEmpty;
 const stdstr& CStSymbolDeclNode::GetName() const
 {
     if( m_pSymbol )
         return m_pSymbol->m_strName;
-    return m_strEmpty;
+    return g_strEmpty;
 }
 // ========================================================================
 // CStRootNode Implementation
@@ -1365,9 +1365,13 @@ std::string CStSubrangeNode::GetNodeInfo() const
 // ========================================================================
 
 bool CStSubrangeListNode::IsSymbolResolved() const
-{ 
+{
+    if( m_iDimCount > 0 )
+        return true;
+
     if( m_vecRanges.empty() )
         return true;
+
     for( auto& elem : m_vecRanges )
     {
         auto pSubRange = ( CStSubrangeNode* )elem;
@@ -1382,8 +1386,12 @@ bool CStSubrangeListNode::IsSymbolResolved() const
 gint32 CStSubrangeListNode::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 { 
+    if( m_iDimCount > 0 )
+        return 0;
+
     if( m_vecRanges.empty() )
         return 0;
+
     gint32 ret = 0;
     for( auto& elem : m_vecRanges )
     {
@@ -2409,7 +2417,6 @@ IMPL_GETNODEINFO( CStPragmaStmt )
 IMPL_GETNODEINFO( CStPouDeclNode )
 IMPL_GETNODEINFO( CStProgramDecl )
 IMPL_GETNODEINFO( CStFunctionBlockDecl )
-IMPL_GETNODEINFO( CStFunctionBlockHeaderNode )
 IMPL_GETNODEINFO( CStFunctionDecl )
 IMPL_GETNODEINFO( CStMethodDecl )
 
