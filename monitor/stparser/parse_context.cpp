@@ -1210,7 +1210,8 @@ static bool IsSymbolKindMatch(
         return false;
     if( eKind == symUnknown )
         return true;
-    return pSym->m_eKind == eKind;
+    // eKind is a bit mask of acceptable kinds
+    return ( pSym->m_eKind & eKind ) != 0;
 }
 
 gint32 ResolveTypeRef( CStParseContext* pCtx,
@@ -1489,7 +1490,8 @@ static enumRefMatch ResolvePathInScope(
     const std::vector<std::string>& vecNames,
     size_t uStart,
     CStScope* pScope,
-    SymPtr& pSym, gint32& iOffset )
+    SymPtr& pSym, gint32& iOffset,
+    enumSymKind eKind = symUnknown )
 {
     pSym.Clear();
     iOffset = -1;
@@ -1507,6 +1509,8 @@ static enumRefMatch ResolvePathInScope(
         for( auto pOut : vecOut )
         {
             if( pOut->m_strName != strName )
+                continue;
+            if( !IsSymbolKindMatch( pOut, eKind ) )
                 continue;
             if( pFound == nullptr )
                 pFound = pOut;
@@ -1567,7 +1571,8 @@ static ScopePtr FindStMemberScope( ScopePtr pScope )
 
 gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     const std::vector<std::string>& vecNames,
-    SymPtr& pSym, gint32& iOffset, CStScope* pCurScope )
+    SymPtr& pSym, gint32& iOffset, CStScope* pCurScope,
+    enumSymKind eKind )
 {
     pSym.Clear();
     iOffset = -1;
@@ -1587,7 +1592,8 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
         if( pGlobal.IsEmpty() )
             return -ENOENT;
         enumRefMatch eMatch = ResolvePathInScope(
-            ost, vecNames, uStart, pGlobal, pSym, iOffset );
+            ost, vecNames, uStart, pGlobal, pSym, iOffset,
+            eKind );
         // refMatchPartial leaves the last matched symbol and
         // the first unresolved component in pSym/iOffset
         if( eMatch == refMatchFull )
@@ -1618,7 +1624,8 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
             return 0;
 
         enumRefMatch eMatch = ResolvePathInScope(
-            ost, vecNames, 1, pThisScope, pSym, iOffset );
+            ost, vecNames, 1, pThisScope, pSym, iOffset,
+            eKind );
         if( eMatch == refMatchFull )
             return 0;
         if( eMatch == refMatchPartial )
@@ -1687,7 +1694,8 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
 
         enumRefMatch eMatch = ResolvePathInScope( ost,
             vecNames, 1,
-            ScopePtr( pBase->m_pDefScope ), pSym, iOffset );
+            ScopePtr( pBase->m_pDefScope ), pSym, iOffset,
+            eKind );
         if( eMatch == refMatchFull )
             return 0;
         if( eMatch == refMatchPartial )
@@ -1704,7 +1712,8 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     {
         // 1. the declarations of this scope
         enumRefMatch eMatch = ResolvePathInScope(
-            ost, vecNames, uStart, pScope, pSym, iOffset );
+            ost, vecNames, uStart, pScope, pSym, iOffset,
+            eKind );
         if( eMatch == refMatchFull )
             return 0;
         if( eMatch == refMatchPartial )
@@ -1764,7 +1773,7 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
                     gint32 iUsingOffset = -1;
                     eMatch = ResolvePathInScope( ost, vecNames,
                         uStart, pNsScope,
-                        pUsingSym, iUsingOffset );
+                        pUsingSym, iUsingOffset, eKind );
                     if( eMatch == refMatchFull )
                     {
                         pSym = pUsingSym;
@@ -1789,7 +1798,8 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
 
 gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     const std::string& strName,
-    SymPtr& pSym, gint32& iOffset, CStScope* pCurScope )
+    SymPtr& pSym, gint32& iOffset, CStScope* pCurScope,
+    enumSymKind eKind )
 {
     pSym.Clear();
     iOffset = -1;
@@ -1802,7 +1812,7 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
         return -EINVAL;
 
     return ResolveSymbolicRef( pCtx, vecNames,
-        pSym, iOffset, pCurScope );
+        pSym, iOffset, pCurScope, eKind );
 }
 
 bool IsCompositeType( gint32 iType )
@@ -2007,7 +2017,8 @@ namespace type_decl
 {
 
 gint32 ResolveInplaceTypeRef( void* pctx,
-    const stdstr& strName, ObjPtr& pTarget )
+    const stdstr& strName, ObjPtr& pTarget,
+    enumSymKind eKind )
 {
     pTarget.Clear();
     if( pctx == nullptr || strName.empty() )
@@ -2022,7 +2033,7 @@ gint32 ResolveInplaceTypeRef( void* pctx,
 
     SymPtr pSym;
     gint32 ret = ResolveTypeRef( pCtx, vecComps,
-        symDataType, pCtx->m_oSymTab.GetCurrentScope(),
+        eKind, pCtx->m_oSymTab.GetCurrentScope(),
         pSym );
     if( ERROR( ret ) )
         return ret;

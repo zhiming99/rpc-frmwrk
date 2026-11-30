@@ -185,17 +185,12 @@ static gint32 ResolveStMemberStep( CStParseContext* pCtx,
         strMember.empty() )
         return -EINVAL;
 
-    if( pCurType->GetClsid() !=
-        clsid( CStStructTypeDeclNode ) )
-    {
-        // TODO: emit error type mismatch
-        return -EINVAL;
-    }
-
-    auto pst = static_cast
-        < CStStructTypeDeclNode* >( pCurType );
+    // the search rules are type-specific: a struct has a fixed
+    // member set, an FB/class also searches its EXTENDS chain
+    // and implemented interfaces
     ObjPtr pType;
-    gint32 ret = pst->LookupMember( strMember, pType );
+    gint32 ret = pCurType->LookupMember(
+        pCtx, strMember, pType );
     if( ERROR( ret ) )
         return ret;
 
@@ -213,7 +208,6 @@ static gint32 ResolveStMemberStep( CStParseContext* pCtx,
 gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
     CStSymbolicVariableRef* pRef, enumSymKind iKind )
 {
-    ( void )iKind;
     if( pCtx == nullptr || pRef == nullptr )
         return -EINVAL;
 
@@ -266,7 +260,7 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
 
         CStScope* pScope = ost.GetCurrentScope();
         ret = ResolveSymbolicRef( pCtx,
-            vecNames, pSym, iOffset, pScope );
+            vecNames, pSym, iOffset, pScope, iKind );
 
         // The components the scope lookup could not bind. A
         // bound prefix with leftover components is a member

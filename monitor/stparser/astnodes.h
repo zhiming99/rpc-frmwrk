@@ -35,6 +35,10 @@ namespace antlr4 { class Token; }
 namespace stc
 {
 
+// Symbol kinds are bit flags. An API that takes an enumSymKind
+// for lookup accepts a combination (OR-ed) of kinds; symUnknown
+// (0) means "any kind" / no filter. A declared symbol itself
+// always carries exactly one kind bit.
 enum enumSymKind {
     symUnknown = 0,
     symVariable = 0x01,      // variable, incl. FB instances and vars with AT addresses
@@ -54,6 +58,15 @@ enum enumSymKind {
     symNamedValue = 0x4000,   // named value, similiar to enum value
 };
 
+// Symbol kinds acceptable as the declared type of a variable or
+// member. A bare type name is parsed the same way for all of
+// them (simple_type_access / instance_path); the symbol kind at
+// resolution time decides whether it is a data type, an FB, a
+// class or an interface instance.
+constexpr enumSymKind symVarTypeMask = ( enumSymKind )(
+    symDataType | symFunctionBlock |
+    symClass | symInterface );
+
 // Forward declarations
 class CStDeclNode;
 class CStStmtNode;
@@ -71,7 +84,7 @@ struct CStSymbolDeclNode : public CStAstNodeBase
 {
     typedef CStAstNodeBase super;
 
-    CStSymbol* m_pSymbol;
+    CStSymbol* m_pSymbol = nullptr;
     CStSymbolDeclNode() : super()
     {}
 
@@ -917,12 +930,15 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
  * @param pctx     the parse context
  * @param strName  the (possibly qualified) type name
  * @param pTarget  [out] the declared type node
+ * @param eKind    acceptable symbol kinds (bit mask); the
+ *                 default accepts data types only
  * @return 0 on success, -ENOENT when the name is not declared
  *         yet (the caller should build an ambiguous node and
  *         retry later), or another negative status code
  */
 gint32 ResolveInplaceTypeRef( void* pctx,
-    const stdstr& strName, ObjPtr& pTarget );
+    const stdstr& strName, ObjPtr& pTarget,
+    enumSymKind eKind = symDataType );
 }
 
 
@@ -1008,6 +1024,22 @@ struct CStTypeDeclNode : public CStSymbolDeclNode
 
     bool IsSymbolResolved() const override;
 
+    /**
+     * @brief Resolve a member of this type
+     *
+     * The base implementation rejects every name. Struct, FB,
+     * class and interface nodes override it with their own
+     * search rules. On success pMemberType is the member's
+     * declared type node, not the member declaration.
+     *
+     * @return 0 on success, -ENOENT when the type hierarchy is
+     *         not complete yet (retryable), -EINVAL when the
+     *         member cannot exist (permanent)
+     */
+    virtual gint32 LookupMember( CStParseContext* pCtx,
+        const stdstr& strName, ObjPtr& pMemberType )
+    { return -EINVAL; }
+
     virtual std::string GetNodeInfo() const override;
     virtual void ReplaceAmbiguousNode(
         CStTypeDeclNode* pAmbiguous );
@@ -1090,8 +1122,8 @@ struct CStStructTypeDeclNode :
     gint32 ResolveSymbol(
         void* pctx, enumSymKind iKind ) override;
 
-    gint32 LookupMember(
-        const stdstr& strName, ObjPtr& pType ) const;
+    gint32 LookupMember( CStParseContext* pCtx,
+        const stdstr& strName, ObjPtr& pType ) override;
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -1340,6 +1372,73 @@ struct CStVarDeclNode : public CStSymbolDeclNode
     virtual std::string GetNodeInfo() const override;
 };
 
+/**
+ * @brief Build variable declaration nodes from descriptors
+ *
+ * Shared by the variable-declaration blocks (global, POU IO,
+ * locals and temporaries).  Each descriptor is the cfg produced
+ * by var_decl_init / global_var_decl:
+ *   prop 0            : StrVecPtr, the declared names
+ *   propStTypeData    : the type-info cfg
+ *   propStDirectAddr  : optional CStDirectAddressNode ('AT ...')
+ *   prop 4 / 5        : optional start/stop tokens
+ *
+ * The type node is built once per descriptor (with pctx, so
+ * named types resolve immediately and forward references are
+ * queued), then one CStVarDeclNode per name shares it.  The
+ * names are also declared as symVariable in the current scope.
+ *
+ * A malformed descriptor or a failed type build is logged and
+ * skipped; the remaining declarations are still built.
+ *
+ * @param pctx      the parse context
+ * @param pDeclList the ObjVecPtr of descriptors
+ * @param eCategory variable category for every created node
+ * @param bConstant true for a CONSTANT block
+ * @param bRetain   true for a RETAIN block
+ * @param bNonRetain true for a NON_RETAIN block
+ * @param vecOut    [in/out] receives the created CStVarDeclNode
+ * @param pOwner    optional parent node for the created vars
+ * @return 0 on success (individual failures are logged), or a
+ *         negative status code for a malformed argument
+ */
+namespace var_decl
+{
+/**
+ * @brief Append one descriptor to a descriptor list
+ *
+ * Both the list and the descriptor come from the variable
+ * declaration rules: the list is an ObjVecPtr, the descriptor
+ * a single var_decl cfg.  When pList is empty a new vector is
+ * created.  Used by the declaration blocks to collect their
+ * per-line results.
+ */
+void AppendStDecl( ObjPtr& pList, const ObjPtr& pDecl );
+
+gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
+    CStVarDeclNode::enumVarCategory eCategory,
+    bool bConstant, bool bRetain, bool bNonRetain,
+    std::vector< ObjPtr >& vecOut,
+    CStAstNodeBase* pOwner = nullptr );
+
+/**
+ * @brief Build var decls on the POU owning the current scope
+ *
+ * Looks the current scope's owner symbol up and appends the
+ * declarations to the matching vector on its POU declaration
+ * node (input/output/inout/local/temp).  Used by the function
+ * block variable blocks while the POU scope is current.
+ *
+ * Does nothing when the current scope has no POU owner, so a
+ * block of a not-yet-implemented POU kind still parses.
+ */
+gint32 BuildStVarDeclsForCurrentPou( void* pctx,
+    const ObjPtr& pDeclList,
+    CStVarDeclNode::enumVarCategory eCategory,
+    bool bConstant, bool bRetain,
+    bool bNonRetain = false );
+}
+
 // ============================================================================
 // Statement Nodes
 // ============================================================================
@@ -1564,6 +1663,7 @@ struct CStPouDeclNode : public CStTypeDeclNode
     };
 
     enumPouType m_ePouType;
+    bool m_bInternal = false;
 
     CStPouDeclNode() : super()
     {}
@@ -1612,6 +1712,9 @@ struct CStFunctionBlockDecl : public CStPouDeclNode
 
     enumModifier m_eModifier;
     std::string m_strExtends;
+    // the resolved base type node for m_strExtends, cached on
+    // the first member lookup; empty while unresolved
+    ObjPtr m_pBaseType;
     std::vector< ObjPtr > m_vecUsings;
     std::vector< ObjPtr > m_vecVariables;
     std::vector< ObjPtr > m_vecMethods;
@@ -1626,6 +1729,9 @@ struct CStFunctionBlockDecl : public CStPouDeclNode
     CStFunctionBlockDecl() : super(),
         m_eModifier(fbmNone)
     { m_ePouType = ptFunctionBlock; SetClassId( clsid( CStFunctionBlockDecl ) ); }
+
+    gint32 LookupMember( CStParseContext* pCtx,
+        const stdstr& strName, ObjPtr& pMemberType ) override;
 
     virtual std::string GetNodeInfo() const override;
 };

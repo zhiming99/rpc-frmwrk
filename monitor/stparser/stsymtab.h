@@ -328,7 +328,7 @@ struct CStScope : public CObjBase
     }
 
     inline void PushUsingArr(
-        USINGS_ARR& vecUsings )
+        const USINGS_ARR& vecUsings )
     {
         if( vecUsings.size() )
             m_vecUsingsArrs.push_back( vecUsings );
@@ -489,6 +489,25 @@ public:
         enumScopeKind eScopeKind,
         const std::string& strName,
         ObjPtr pDeclNode );
+
+    /**
+     * @brief Declare a scope owner and attach its USING list
+     *
+     * The scope created (or re-entered) by the call above does
+     * not carry the unit's USING directives by itself.  This
+     * overload pushes them onto the scope that is current after
+     * the declaration, i.e. the scope the unit's members are
+     * declared in, so name lookups inside the unit honour them.
+     *
+     * PopScope() alone is enough at scope end: the array lives
+     * on the scope object and goes away with it.
+     */
+    SymPtr DeclareScopeOwner(
+        enumSymKind eKind,
+        enumScopeKind eScopeKind,
+        const std::string& strName,
+        ObjPtr pDeclNode,
+        const USINGS_ARR& vecUsings );
 
     //! lookup by name, walking the lexical chain up to the globals
     SymPtr Lookup( const std::string& strName ) const;

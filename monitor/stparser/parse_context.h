@@ -647,6 +647,8 @@ gint32 ResolveTypeRef( CStParseContext* pctx,
  *                  component on a partial match, -1 otherwise
  * @param pCurScope the scope to start from, nullptr for the
  *                  current scope
+ * @param eKind     symbol kinds to accept, as a bit mask (see
+ *                  enumSymKind); symUnknown accepts any kind
  * @return 0 on success, -ENOENT when the name is not fully
  *         bound (see pSym/iOffset for a partial match),
  *         -EINVAL on invalid arguments, or for a 'THIS' or
@@ -657,12 +659,14 @@ gint32 ResolveTypeRef( CStParseContext* pctx,
 gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     const std::string& strName,
     SymPtr& pSym, gint32& iOffset,
-    CStScope* pCurScope = nullptr );
+    CStScope* pCurScope = nullptr,
+    enumSymKind eKind = symUnknown );
 
 gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     const std::vector<std::string>& vecNames,
     SymPtr& pSym, gint32& iOffset,
-    CStScope* pCurScope = nullptr );
+    CStScope* pCurScope = nullptr,
+    enumSymKind eKind = symUnknown );
 
 bool IsElementaryType( gint32 iType );
 

@@ -319,6 +319,7 @@ int main(int argc, char* argv[])
                 }
                 if( ERROR( ret ) )
                 {
+                    perror( strFile.c_str() );
                     bQuit = true;
                     break;
                 }

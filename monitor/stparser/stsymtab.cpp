@@ -91,7 +91,9 @@ void CStSymbolTable::WalkByKind(
         for( guint32 i = 0; i < vec.size(); ++i )
         {
             CStSymbol* pSym = vec[ i ];
-            if( pSym != nullptr && pSym->m_eKind == eKind )
+            if( pSym != nullptr &&
+                ( eKind == symUnknown ||
+                ( pSym->m_eKind & eKind ) != 0 ) )
                 vecOut.push_back( vec[ i ] );
         }
     }
@@ -253,6 +255,27 @@ SymPtr CStSymbolTable::DeclareScopeOwner(
     if( !pNewScope.IsEmpty() )
         pNewScope->m_pSymbol = pSymbol;
     return pSymbol;
+}
+
+SymPtr CStSymbolTable::DeclareScopeOwner(
+    enumSymKind eKind,
+    enumScopeKind eScopeKind,
+    const std::string& strName,
+    ObjPtr pDeclNode,
+    const USINGS_ARR& vecUsings )
+{
+    SymPtr pSym = DeclareScopeOwner(
+        eKind, eScopeKind, strName, pDeclNode );
+    if( pSym.IsEmpty() || vecUsings.empty() )
+        return pSym;
+
+    // use the current scope, not pSym->m_pDefScope: a
+    // re-entered namespace opens a new transient scope that
+    // differs from the one recorded on the symbol
+    ScopePtr pScope = GetCurrentScope();
+    if( !pScope.IsEmpty() )
+        pScope->PushUsingArr( vecUsings );
+    return pSym;
 }
 
 void CStSymbolTable::AddUnsolved(

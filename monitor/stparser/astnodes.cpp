@@ -29,6 +29,7 @@ using namespace rpcf;
 #include "astnodes.h"
 #include <sstream>
 #include <string_view>
+#include <set>
 #include "stsymtab.h"
 #include "st_parser_ext.h"
 
@@ -319,12 +320,16 @@ gint32 CStSimpleTypeDeclNode::ResolveSymbol(
     ret = ResolveOwnSymbol( pctx, iSymType );
     if( SUCCEEDED( ret ) )
     do{
+        // the initializer and the extra type data are
+        // expressions, not type references: iSymType is the
+        // kind of this declaration and must not filter their
+        // symbol lookups
         if( !m_pTypeInit.IsEmpty() )
         {
             CStExprBase* pExpr = m_pTypeInit;
             if( pExpr )
                 ret = pExpr->ResolveSymbol(
-                    pctx, iSymType );
+                    pctx, symUnknown );
             if( ERROR( ret ) )
                 break;
         }
@@ -333,7 +338,7 @@ gint32 CStSimpleTypeDeclNode::ResolveSymbol(
             CStExprBase* pExpr = m_pTypeData;
             if( pExpr )
                 ret = pExpr->ResolveSymbol(
-                    pctx, iSymType );
+                    pctx, symUnknown );
             if( ERROR( ret ) )
                 break;
         }
@@ -944,8 +949,10 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
         if( pTypeInit.IsEmpty() && !strName.empty() )
         {
             ObjPtr pTarget;
+            // the bare name may be a data type, an FB, a
+            // class or an interface instance type
             ret = ResolveInplaceTypeRef(
-                pctx, strName, pTarget );
+                pctx, strName, pTarget, symVarTypeMask );
             if( SUCCEEDED( ret ) &&
                 !pTarget.IsEmpty() )
             {
@@ -996,6 +1003,245 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
 }
 
 }  // namespace type_decl
+
+namespace var_decl
+{
+
+/**
+ * @brief Append one descriptor to a descriptor list
+ *
+ * The list is an ObjVecPtr of var_decl descriptors.  When
+ * pList is empty, a new vector is created.  Used by the
+ * declaration blocks to collect their per-line results.
+ */
+void AppendStDecl( ObjPtr& pList, const ObjPtr& pDecl )
+{
+    if( pDecl.IsEmpty() )
+        return;
+
+    ObjVecPtr pOut( pList );
+    if( pOut.IsEmpty() )
+    {
+        ObjVecPtr pNew( true );
+        pList = pNew;
+        pOut = pNew;
+    }
+    ( *pOut )().push_back( pDecl );
+}
+
+gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
+    CStVarDeclNode::enumVarCategory eCategory,
+    bool bConstant, bool bRetain, bool bNonRetain,
+    std::vector< ObjPtr >& vecOut, CStAstNodeBase* pOwner )
+{
+    if( pctx == nullptr )
+        return -EINVAL;
+    if( pDeclList.IsEmpty() )
+        return 0;
+
+    ObjVecPtr pvec( pDeclList );
+    if( pvec.IsEmpty() )
+        return -EINVAL;
+
+    auto pCtx = reinterpret_cast
+        < CStParseContext* >( pctx );
+    auto& ost = pCtx->m_oSymTab;
+
+    for( auto& pSpec : ( *pvec )() )
+    {
+        if( pSpec.IsEmpty() )
+            continue;
+        CParamList oSpec( ( IConfigDb* )pSpec );
+
+        ObjPtr pObjNames;
+        ObjPtr pTypeInfo;
+        ObjPtr pAddr;
+        oSpec.GetObjPtr( 0, pObjNames );
+        oSpec.GetObjPtr( propStTypeData, pTypeInfo );
+        oSpec.GetObjPtr( propStDirectAddr, pAddr );
+        if( pObjNames.IsEmpty() ||
+            pTypeInfo.IsEmpty() )
+            continue;
+
+        StrVecPtr pNames( pObjNames );
+        if( pNames.IsEmpty() )
+            continue;
+
+        CParamList oTypeInfo( ( IConfigDb* )pTypeInfo );
+        stdstr strTypeName;
+        gint32 iType = -1;
+        oTypeInfo.GetStrProp( 0, strTypeName );
+        oTypeInfo.GetIntProp( 1, ( guint32& )iType );
+
+        // the initializer belongs to the variable; a
+        // string spec keeps its initial text in the type
+        // info, so only an object is taken here
+        ObjPtr pInit;
+        gint32 iPropType = -1;
+        if( SUCCEEDED( ( ( IConfigDb* )pTypeInfo )->
+            GetPropertyType(
+            propStTypeInit, iPropType ) ) &&
+            iPropType == typeObj )
+            oTypeInfo.GetObjPtr(
+                propStTypeInit, pInit );
+
+        antlr4::Token* pStart = nullptr;
+        antlr4::Token* pStop = nullptr;
+        oSpec.GetIntPtr( 4, ( guint32*& )pStart );
+        oSpec.GetIntPtr( 5, ( guint32*& )pStop );
+
+        // build the type once; pass the parse context so a
+        // named type resolves now and a forward reference
+        // is queued for a retry
+        ObjPtr pTypeNode;
+        gint32 ret = 0;
+        if( iType == stparser::RuleDerived_type_access &&
+            !pInit.IsEmpty() )
+        {
+            // the initializer is the variable's, so the
+            // named type can still be shared
+            ObjPtr pTarget;
+            ret = type_decl::ResolveInplaceTypeRef(
+                pctx, strTypeName, pTarget,
+                symVarTypeMask );
+            if( SUCCEEDED( ret ) &&
+                !pTarget.IsEmpty() )
+                pTypeNode = pTarget;
+            else
+                ret = type_decl::BuildStTypeNode(
+                    pTypeInfo, pTypeNode, pctx );
+        }
+        else
+        {
+            ret = type_decl::BuildStTypeNode(
+                pTypeInfo, pTypeNode, pctx );
+        }
+        if( ERROR( ret ) )
+        {
+            pCtx->LogError( pStart,
+                "Invalid type in variable "
+                "declaration(%d).", ret );
+            continue;
+        }
+
+        for( auto& strName : ( *pNames )() )
+        {
+            ObjPtr pVar;
+            pVar.NewObj( clsid( CStVarDeclNode ) );
+            auto pv = ( CStVarDeclNode* )pVar;
+            pv->m_strName = strName;
+            pv->m_vecNames = ( *pNames )();
+            pv->m_pType = pTypeNode;
+            pv->m_pInitialValue = pInit;
+            pv->m_eCategory = eCategory;
+            if( bConstant )
+                pv->m_eQualifier =
+                    CStVarDeclNode::vqConstant;
+            else if( bRetain )
+                pv->m_eQualifier =
+                    CStVarDeclNode::vqRetain;
+            else if( bNonRetain )
+                pv->m_eQualifier =
+                    CStVarDeclNode::vqNonRetain;
+            pv->m_bConstant = bConstant;
+
+            if( !pAddr.IsEmpty() )
+            {
+                auto pda = ( CStDirectAddressNode* )
+                    ( CStAstNodeBase* )pAddr;
+                pv->m_pDirectAddr = pAddr;
+                pv->m_bAtDirectAddress = true;
+                pv->m_strDirectAddress =
+                    pda->m_strAddress;
+            }
+
+            SymPtr pSym;
+            ret = ost.Declare( strName,
+                symVariable, pVar, pSym,
+                strTypeName, eCategory );
+            if( ERROR( ret ) )
+            {
+                pCtx->LogError( pStart,
+                    "Error: '%s' already defined",
+                    strName.c_str() );
+                continue;
+            }
+            pSym->SetTokens( pStart, pStop );
+            pv->m_pSymbol = pSym;
+            if( pOwner != nullptr )
+                pv->SetParent( pOwner );
+            vecOut.push_back( pVar );
+        }
+    }
+    return 0;
+}
+
+gint32 BuildStVarDeclsForCurrentPou( void* pctx,
+    const ObjPtr& pDeclList,
+    CStVarDeclNode::enumVarCategory eCategory,
+    bool bConstant, bool bRetain, bool bNonRetain )
+{
+    if( pctx == nullptr || pDeclList.IsEmpty() )
+        return 0;
+
+    auto pCtx = reinterpret_cast
+        < CStParseContext* >( pctx );
+    auto pScope = pCtx->m_oSymTab.GetCurrentScope();
+    if( pScope.IsEmpty() || pScope->m_pSymbol.IsEmpty() )
+        return 0;
+
+    CStSymbol* pSym = pScope->m_pSymbol;
+    if( pSym->m_pDeclNode.IsEmpty() )
+        return 0;
+
+    // only the function block declaration is built today;
+    // program/function/method nodes will join here later
+    if( pSym->m_pDeclNode->GetClsid() !=
+        clsid( CStFunctionBlockDecl ) )
+        return 0;
+
+    CStFunctionBlockDecl* pfb = pSym->m_pDeclNode;
+
+    std::vector< ObjPtr >* pvecOut = nullptr;
+    switch( eCategory )
+    {
+    case CStVarDeclNode::vcInput:
+        pvecOut = &pfb->m_vecInputVars;
+        break;
+    case CStVarDeclNode::vcOutput:
+        pvecOut = &pfb->m_vecOutputVars;
+        break;
+    case CStVarDeclNode::vcInOut:
+        pvecOut = &pfb->m_vecInOutVars;
+        break;
+    case CStVarDeclNode::vcLocal:
+        pvecOut = &pfb->m_vecLocalVars;
+        break;
+    case CStVarDeclNode::vcTemp:
+        pvecOut = &pfb->m_vecTempVars;
+        break;
+    default:
+        pvecOut = &pfb->m_vecVariables;
+        break;
+    }
+
+    size_t nStart = pvecOut->size();
+    gint32 ret = BuildStVarDecls( pctx, pDeclList,
+        eCategory, bConstant, bRetain, bNonRetain,
+        *pvecOut, ( CStAstNodeBase* )pfb );
+    if( ERROR( ret ) )
+        return ret;
+
+    if( pvecOut != &pfb->m_vecVariables )
+    {
+        for( size_t i = nStart; i < pvecOut->size(); i++ )
+            pfb->m_vecVariables.push_back(
+                ( *pvecOut )[ i ] );
+    }
+    return 0;
+}
+
+}  // namespace var_decl
 
 std::string CStTypeDefinitionBlockNode::GetNodeInfo() const
 {
@@ -1618,7 +1864,9 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
             CStSubrangeListNode* psrl = m_pTypeData;
             if( psrl != nullptr )
             {
-                ret = psrl->ResolveSymbol( pctx, iKind );
+                // array bounds are expressions
+                ret = psrl->ResolveSymbol(
+                    pctx, symUnknown );
                 if( ERROR( ret ) )
                     break;
             }
@@ -1629,7 +1877,9 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
             CStArrayInitNode* pai = m_pTypeInit;
             if( pai != nullptr )
             {
-                ret = pai->ResolveSymbol( pctx, iKind );
+                // the initializer is an expression
+                ret = pai->ResolveSymbol(
+                    pctx, symUnknown );
                 if( ERROR( ret ) )
                     break;
             }
@@ -1689,8 +1939,10 @@ gint32 CStStructTypeDeclNode::ResolveSymbol(
 }
 
 gint32 CStStructTypeDeclNode::LookupMember(
-    const stdstr& strName, ObjPtr& pType ) const
+    CStParseContext* pCtx,
+    const stdstr& strName, ObjPtr& pType )
 {
+    ( void )pCtx;
     for( const auto& member : m_vecMembers )
     {
         if( member.m_strName != strName )
@@ -1704,6 +1956,153 @@ gint32 CStStructTypeDeclNode::LookupMember(
     // members of a declared struct are fixed;
     // retrying will never make the name appear
     return -EINVAL;
+}
+
+namespace
+{
+
+// a POU member must be a variable; return its declared type
+// rather than the declaration node
+gint32 GetPouMemberType(
+    const SymPtr& pMember, ObjPtr& pType )
+{
+    pType.Clear();
+    if( pMember.IsEmpty() )
+        return -EINVAL;
+    if( pMember->m_eKind != symVariable )
+        return -EINVAL;   // methods/properties use another path
+    CStVarDeclNode* pv = pMember->m_pDeclNode;
+    if( pv == nullptr || pv->m_pType.IsEmpty() )
+        return -ENOENT;
+    pType = pv->m_pType;
+    return 0;
+}
+
+// resolve m_strExtends once and cache the base node
+gint32 ResolveFbBaseType( CStParseContext* pCtx,
+    CStFunctionBlockDecl* pfb )
+{
+    if( !pfb->m_pBaseType.IsEmpty() )
+        return 0;
+    if( pfb->m_strExtends.empty() )
+        return 0;
+
+    auto& ost = pCtx->m_oSymTab;
+    std::vector< stdstr > vecComps =
+        ost.BreakdownQualified( pfb->m_strExtends );
+    if( vecComps.empty() )
+        return -EINVAL;
+
+    // the base type is visible where the FB is declared
+    CStScope* pScope = nullptr;
+    if( pfb->m_pSymbol != nullptr )
+        pScope = pfb->m_pSymbol->m_pScope;
+    if( pScope == nullptr )
+        pScope = ost.GetCurrentScope();
+
+    SymPtr pBase;
+    gint32 ret = ResolveTypeRef( pCtx, vecComps,
+        ( enumSymKind )( symFunctionBlock | symClass ),
+        pScope, pBase );
+    if( ERROR( ret ) )
+        return ret;
+    if( pBase.IsEmpty() || pBase->m_pDeclNode.IsEmpty() )
+        return -ENOENT;
+
+    pfb->m_pBaseType = pBase->m_pDeclNode;
+    return 0;
+}
+
+gint32 LookupPouMember( CStParseContext* pCtx,
+    CStTypeDeclNode* pType, const stdstr& strName,
+    ObjPtr& pMemberType, std::set< CStTypeDeclNode* >& visited )
+{
+    if( pType == nullptr )
+        return -ENOENT;
+    if( !visited.insert( pType ).second )
+        return -ELOOP;   // an EXTENDS cycle
+
+    if( pType->GetClsid() ==
+        clsid( CStFunctionBlockDecl ) )
+    {
+        auto pfb = ( CStFunctionBlockDecl* )pType;
+
+        // 1. the FB's own members
+        if( pfb->m_pSymbol != nullptr &&
+            pfb->m_pSymbol->m_pDefScope != nullptr )
+        {
+            SymPtr pMember = pfb->m_pSymbol->
+                m_pDefScope->LookupLocal( strName );
+            if( !pMember.IsEmpty() )
+                return GetPouMemberType(
+                    pMember, pMemberType );
+        }
+
+        // 2. the EXTENDS chain: the derived member shadows
+        // the base one, so this search runs second
+        if( !pfb->m_strExtends.empty() )
+        {
+            gint32 ret = ResolveFbBaseType( pCtx, pfb );
+            if( ERROR( ret ) )
+                return ret;
+            if( !pfb->m_pBaseType.IsEmpty() )
+            {
+                ret = LookupPouMember( pCtx,
+                    ( CStTypeDeclNode* )pfb->m_pBaseType,
+                    strName, pMemberType, visited );
+                // -EINVAL means the base is complete and
+                // has no such member; keep looking
+                if( ret == 0 || ret == -ENOENT )
+                    return ret;
+                if( ret != -EINVAL )
+                    return ret;
+            }
+        }
+
+        // 3. the implemented interfaces
+        for( auto& strIf : pfb->m_vecImplements )
+        {
+            auto& ost = pCtx->m_oSymTab;
+            std::vector< stdstr > vecComps =
+                ost.BreakdownQualified( strIf );
+            if( vecComps.empty() )
+                continue;
+            CStScope* pScope = nullptr;
+            if( pfb->m_pSymbol != nullptr )
+                pScope = pfb->m_pSymbol->m_pScope;
+            if( pScope == nullptr )
+                pScope = ost.GetCurrentScope();
+
+            SymPtr pIf;
+            gint32 ret = ResolveTypeRef( pCtx, vecComps,
+                symInterface, pScope, pIf );
+            if( ERROR( ret ) || pIf.IsEmpty() ||
+                pIf->m_pDefScope == nullptr )
+                return -ENOENT;   // interface not built yet
+
+            SymPtr pMember = pIf->m_pDefScope->
+                LookupLocal( strName );
+            if( !pMember.IsEmpty() )
+                return GetPouMemberType(
+                    pMember, pMemberType );
+        }
+    }
+
+    return -EINVAL;
+}
+
+} // namespace
+
+gint32 CStFunctionBlockDecl::LookupMember(
+    CStParseContext* pCtx,
+    const stdstr& strName, ObjPtr& pMemberType )
+{
+    pMemberType.Clear();
+    if( pCtx == nullptr )
+        return -EINVAL;
+    std::set< CStTypeDeclNode* > visited;
+    return LookupPouMember(
+        pCtx, this, strName, pMemberType, visited );
 }
 
 bool CStSubrangeTypeDeclNode::IsSymbolResolved() const
@@ -1752,7 +2151,9 @@ gint32 CStSubrangeTypeDeclNode::ResolveSymbol(
             CStSubrangeNode* psr = m_pTypeData;
             if( psr != nullptr )
             {
-                ret = psr->ResolveSymbol( pctx, iKind );
+                // the bounds are expressions
+                ret = psr->ResolveSymbol(
+                    pctx, symUnknown );
                 if( ERROR( ret ) )
                     break;
             }
@@ -1763,7 +2164,9 @@ gint32 CStSubrangeTypeDeclNode::ResolveSymbol(
             CStExprBase* pExpr = m_pTypeInit;
             if( pExpr != nullptr )
             {
-                ret = pExpr->ResolveSymbol( pctx, iKind );
+                // the initializer is an expression
+                ret = pExpr->ResolveSymbol(
+                    pctx, symUnknown );
                 if( ERROR( ret ) )
                     break;
             }
@@ -2171,8 +2574,8 @@ bool CStNamedvalTypeDeclNode::IsSymbolResolved() const
 gint32 CStEnumValueRef::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
-    if( iKind != symEnumValue &&
-        iKind != symNamedValue )
+    if( iKind != symUnknown &&
+        ( iKind & ( symEnumValue | symNamedValue ) ) == 0 )
         return ERROR_FALSE;
     if( pctx == nullptr )
         return -EINVAL;
@@ -2262,7 +2665,8 @@ gint32 CStEnumValueRef::ResolveSymbol(
 gint32 CStNamedvalValueRef::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
-    if( iKind != symNamedValue )
+    if( iKind != symUnknown &&
+        ( iKind & symNamedValue ) == 0 )
         return ERROR_FALSE;
     if( pctx == nullptr )
         return -EINVAL;
