@@ -1596,25 +1596,63 @@ func_var_decls
     | var_decls
     ;
 
-external_decls
-    : external_decl (semicolons external_decl)* opt_semicolons
+external_decls returns [ ObjPtr pList ]
+    : e=external_decl (semicolons d+=external_decl)* opt_semicolons
+    {{
+        ObjPtr pList;
+        stc::var_decl::AppendStDecl(
+            pList, $e.pElemInfo );
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                pList, p->pElemInfo );
+        }
+    }}
     ;
 
-external_decl
-    : instance_path TOK_COLON external_member_init
-    ;
+external_decl returns [ ObjPtr pElemInfo ]
+    : ( nh=namespace_hierarchy TOK_DOT )?
+        gvn=global_var_name TOK_COLON
+        emi=external_member_init
+    {{
+        CParamList oElemInfo;
+        stdstr strName;
+        if( $nh.ctx )
+            strName = $nh.ctx->getText();
+        strName += "." + $gvn.ctx->getText();
+        StrVecPtr pvecNames( true );
+        ( *pvecNames )().push_back( strName );
+        oElemInfo.Push( pvecNames );
+        oElemInfo.SetIntProp(
+            propStRuleId, RuleExternal_decl );
+        if( !$emi.pTypeInfo.IsEmpty() )
+            oElemInfo.SetObjPtr(
+                propStTypeData, $emi.pTypeInfo );
+        oElemInfo.SetIntPtr(
+            4, ( guint32* )$nh.start );
+        oElemInfo.SetIntPtr(
+            5, ( guint32* )$emi.stop );
+        $pElemInfo = oElemInfo.GetCfg();
+    }};
 
 var_decls
-    : TOK_VAR oc=opt_constant access_spec? ovd=opt_var_decls_init TOK_END_VAR
+    : TOK_VAR oc=opt_constant as=access_spec? ovd=opt_var_decls_init TOK_END_VAR
     {{
         auto pParser =
             static_cast< CStParser* >( this );
         auto pCtx = pParser->GetParseContext();
         bool bConstant =
             ( $oc.tokid == stparser::TOK_CONSTANT );
+        enumVarAccessType iat = vaPublic;
+        if( $as.ctx )
+            iat = ( enumVarAccessType )
+                $as.iAcc;
         stc::var_decl::BuildStVarDeclsForCurrentPou(
             pCtx, $ovd.pList, CStVarDeclNode::vcLocal,
-            bConstant, false, false );
+            bConstant, false, false, iat );
+
     }}
     ;
 
@@ -1712,10 +1750,6 @@ temp_var_decls
     }}
     ;
 
-temp_var_decl_list
-    : (temp_var_decl semicolons)+
-    ;
-
 temp_var_decl returns [ ObjPtr pElemInfo ]
     : vd=var_decl
     {{ $pElemInfo = $vd.pElemInfo; }}
@@ -1774,7 +1808,7 @@ other_var_decls
     ;
 
 retain_var_decls
-    : TOK_VAR TOK_RETAIN access_spec?
+    : TOK_VAR TOK_RETAIN (as=access_spec)?
     ( d+=var_decls_init_set semicolons )*
     TOK_END_VAR
     {{
@@ -1789,14 +1823,18 @@ retain_var_decls
         auto pParser =
             static_cast< CStParser* >( this );
         auto pCtx = pParser->GetParseContext();
+        enumVarAccessType iat = vaPublic;
+        if( $as.ctx )
+            iat = ( enumVarAccessType )
+                $as.iAcc;
         stc::var_decl::BuildStVarDeclsForCurrentPou(
             pCtx, pList, CStVarDeclNode::vcLocal,
-            false, true, false );
+            false, true, false, iat );
     }}
     ;
 
 no_retain_var_decls
-    : TOK_VAR TOK_NON_RETAIN access_spec?
+    : TOK_VAR TOK_NON_RETAIN (as=access_spec)?
     ( d+=var_decls_init_set semicolons )*
     TOK_END_VAR
     {{
@@ -1811,9 +1849,13 @@ no_retain_var_decls
         auto pParser =
             static_cast< CStParser* >( this );
         auto pCtx = pParser->GetParseContext();
+        enumVarAccessType iat = vaPublic;
+        if( $as.ctx )
+            iat = ( enumVarAccessType )
+                $as.iAcc;
         stc::var_decl::BuildStVarDeclsForCurrentPou(
             pCtx, pList, CStVarDeclNode::vcLocal,
-            false, false, true );
+            false, false, true, iat );
     }}
     ;
 
@@ -1824,11 +1866,15 @@ retain returns [ gint32 tokid ]
     { $tokid = stparser::TOK_NON_RETAIN; }
     ;
 
-access_spec
+access_spec returns [ gint32 iAcc ]
     : TOK_PRIVATE
+    { $iAcc = vaPrivate; }
     | TOK_PUBLIC
+    { $iAcc = vaPublic; }
     | TOK_PROTECTED
+    { $iAcc = vaProtected; }
     | TOK_INTERNAL
+    { $iAcc = vaInternal; }
     ;
 
 method_or_property_list
@@ -3566,15 +3612,32 @@ class_instance_name
     ;
 
 // External member init
-external_member_init
-    : simple_spec
-    | array_spec
-    | instance_path
+external_member_init returns [ ObjPtr pTypeInfo ]
+    : ss=simple_spec
+    {{ $pTypeInfo = $ss.pTypeInfo; }}
+    | as=array_spec
+    {{ $pTypeInfo = $as.pTypeInfo; }}
+    | struct_type_access 
+    {{ /*unreachable */ }}
+    | fb_type_access 
+    {{ /*unreachable */ }}
+    | ref_type_access 
+    {{ /*unreachable */ }}
     ;
 
 // External var decls (for functions)
 external_var_decls
-    : TOK_VAR_EXTERNAL opt_constant external_decls? TOK_END_VAR
+    : TOK_VAR_EXTERNAL oc=opt_constant ed=external_decls? TOK_END_VAR
+    {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        bool bConstant =
+            ( $oc.tokid == stparser::TOK_CONSTANT );
+        stc::var_decl::BuildStVarDeclsForCurrentPou(
+            pCtx, $ed.pList, CStVarDeclNode::vcExternal,
+            bConstant, false, false );
+    }}
     ;
 
 // Function access
@@ -3711,11 +3774,19 @@ global_var_decls returns [ ObjPtr pDecls ]
         }
 
         if( $gl.ctx != nullptr && !$gl.pList.IsEmpty() )
+        {
+            // VAR_GLOBAL INTERNAL marks the block internal; a
+            // plain VAR_GLOBAL keeps the public default
+            enumVarAccessType iat =
+                pgvl->m_bInternal ?
+                vaInternal : vaPublic;
             stc::var_decl::BuildStVarDecls( pCtx,
                 $gl.pList, CStVarDeclNode::vcGlobal,
                 pgvl->m_bConstant, pgvl->m_bRetain,
-                false, pgvl->m_vecGlobalVars,
+                false, iat,
+                pgvl->m_vecGlobalVars,
                 ( CStAstNodeBase* )pObj );
+        }
 
         $pDecls = pObj;
     }}

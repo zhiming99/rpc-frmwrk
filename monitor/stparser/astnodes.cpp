@@ -1032,6 +1032,7 @@ void AppendStDecl( ObjPtr& pList, const ObjPtr& pDecl )
 gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
     CStVarDeclNode::enumVarCategory eCategory,
     bool bConstant, bool bRetain, bool bNonRetain,
+    enumVarAccessType eAccess,
     std::vector< ObjPtr >& vecOut, CStAstNodeBase* pOwner )
 {
     if( pctx == nullptr )
@@ -1124,6 +1125,27 @@ gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
             continue;
         }
 
+        // resolve a type that is not concrete yet, e.g. an
+        // inline array whose element is a named type or an FB,
+        // so member access and the subscript chain work.  A
+        // forward reference stays unresolved for a retry.
+        CStTypeDeclNode* ptdType = pTypeNode;
+        if( ptdType != nullptr &&
+            !ptdType->IsSymbolResolved() )
+        {
+            ret = ptdType->ResolveSymbol(
+                pctx, symVarTypeMask );
+            if( ret == -ENOENT )
+                ret = 0;   // forward reference, retried later
+            else if( ERROR( ret ) )
+            {
+                pCtx->LogError( pStart,
+                    "Invalid type in variable "
+                    "declaration(%d).", ret );
+                continue;
+            }
+        }
+
         for( auto& strName : ( *pNames )() )
         {
             ObjPtr pVar;
@@ -1144,6 +1166,7 @@ gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
                 pv->m_eQualifier =
                     CStVarDeclNode::vqNonRetain;
             pv->m_bConstant = bConstant;
+            pv->m_eAccess = eAccess;
 
             if( !pAddr.IsEmpty() )
             {
@@ -1179,7 +1202,8 @@ gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
 gint32 BuildStVarDeclsForCurrentPou( void* pctx,
     const ObjPtr& pDeclList,
     CStVarDeclNode::enumVarCategory eCategory,
-    bool bConstant, bool bRetain, bool bNonRetain )
+    bool bConstant, bool bRetain, bool bNonRetain,
+    enumVarAccessType eAccess )
 {
     if( pctx == nullptr || pDeclList.IsEmpty() )
         return 0;
@@ -1228,7 +1252,7 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
     size_t nStart = pvecOut->size();
     gint32 ret = BuildStVarDecls( pctx, pDeclList,
         eCategory, bConstant, bRetain, bNonRetain,
-        *pvecOut, ( CStAstNodeBase* )pfb );
+        eAccess, *pvecOut, ( CStAstNodeBase* )pfb );
     if( ERROR( ret ) )
         return ret;
 
@@ -1735,8 +1759,11 @@ bool CStArrayTypeDeclNode::IsSymbolResolved() const
     if( m_iState == tsInProgress || m_iState == tsInvalid )
         return false;
 
-    if( !IsDirectType( m_iDirectType ) &&
-        m_iDirectType != stparser::TOK_ARRAY )
+    // m_iDirectType is the element type: an elementary type for
+    // 'ARRAY OF INT', or the marker/direct type of a named or
+    // POU element ('ARRAY OF MyStruct', 'ARRAY OF MyFB').  -1
+    // means the element reference is still unresolved.
+    if( m_iDirectType == -1 )
         return false;
 
     // the dimension bound expressions
@@ -1841,7 +1868,15 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
         CStTypeDeclNode* pType = m_pDirectType;
         if( pType )
         {
-            ret = pType->ResolveSymbol( pctx, iKind );
+            // a shared, already complete type (a named struct or
+            // an FB) must not be re-entered: resolving it again
+            // would mark it invalid.  Only incomplete nodes need
+            // a resolving attempt.
+            if( pType->IsSymbolResolved() )
+                ret = 0;
+            else
+                ret = pType->ResolveSymbol(
+                    pctx, iKind );
             if( ERROR( ret ) )
                 break;
         }
@@ -1853,8 +1888,11 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
         CStTypeDeclNode* pElemType = m_pElemType;
         if( pElemType )
         {
-            ret = pElemType->ResolveSymbol(
-                pctx, iKind );
+            if( pElemType->IsSymbolResolved() )
+                ret = 0;
+            else
+                ret = pElemType->ResolveSymbol(
+                    pctx, iKind );
             if( ERROR( ret ) )
                 break;
         }
@@ -1912,7 +1950,14 @@ gint32 CStStructTypeDeclNode::ResolveSymbol(
                 ret = -ENOENT;
                 break;
             }
-            ret = ptd->ResolveSymbol( pctx, iKind );
+            // a shared, already complete type (a named struct or
+            // an FB) must not be re-entered: resolving it again
+            // would mark it invalid.  Only incomplete nodes need
+            // a resolving attempt.
+            if( ptd->IsSymbolResolved() )
+                ret = 0;
+            else
+                ret = ptd->ResolveSymbol( pctx, iKind );
             if( ERROR( ret ) )
                 break;
 
@@ -2105,6 +2150,20 @@ gint32 CStFunctionBlockDecl::LookupMember(
         pCtx, this, strName, pMemberType, visited );
 }
 
+bool CStFunctionBlockDecl::IsSymbolResolved() const
+{
+    return false;
+}
+
+gint32 CStFunctionBlockDecl::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{
+    gint32 ret = 0;
+    do{
+
+    }while( 0 );
+    return ret;
+}
 bool CStSubrangeTypeDeclNode::IsSymbolResolved() const
 {
     if( m_iDirectType != stparser::RuleSubrange_type_decl )

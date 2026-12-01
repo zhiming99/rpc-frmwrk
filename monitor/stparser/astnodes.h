@@ -335,6 +335,38 @@ struct CStSubscriptList : public CStExprBase
     CStSubscriptList() : super()
     { SetClassId( clsid( CStSubscriptList ) ); }
 
+    bool IsSymbolResolved() const override
+    {
+        for( const auto& pIndex : m_vecIndices )
+        {
+            if( pIndex.IsEmpty() )
+                continue;
+            CStExprBase* pExpr = pIndex;
+            if( pExpr == nullptr ||
+                !pExpr->IsSymbolResolved() )
+                return false;
+        }
+        return true;
+    }
+
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override
+    {
+        for( auto& pIndex : m_vecIndices )
+        {
+            if( pIndex.IsEmpty() )
+                continue;
+            CStExprBase* pExpr = pIndex;
+            if( pExpr == nullptr )
+                continue;
+            gint32 ret = pExpr->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( ret ) )
+                return ret;
+        }
+        return 0;
+    }
+
     virtual std::string GetNodeInfo() const override;
 };
 
@@ -1320,6 +1352,13 @@ struct CStDerivedTypeNode : public CStTypeNode
 // Variable Declaration
 // ============================================================================
 
+enum enumVarAccessType {
+    vaPrivate,
+    vaProtected,
+    vaPublic,
+    vaInternal,
+};
+
 /**
  * @brief Variable declaration node
  */
@@ -1353,6 +1392,7 @@ struct CStVarDeclNode : public CStSymbolDeclNode
     ObjPtr m_pInitialValue;
     enumVarCategory m_eCategory;
     enumVarQualifier m_eQualifier;
+    enumVarAccessType m_eAccess;
     bool m_bConstant;
     bool m_bExternal;
     std::string m_strDirectAddress;
@@ -1364,6 +1404,7 @@ struct CStVarDeclNode : public CStSymbolDeclNode
     CStVarDeclNode() : super(),
         m_eCategory(vcLocal),
         m_eQualifier(vqNone),
+        m_eAccess( vaPublic ),
         m_bConstant(false),
         m_bExternal(false),
         m_bAtDirectAddress(false)
@@ -1397,6 +1438,7 @@ struct CStVarDeclNode : public CStSymbolDeclNode
  * @param bConstant true for a CONSTANT block
  * @param bRetain   true for a RETAIN block
  * @param bNonRetain true for a NON_RETAIN block
+ * @param eAccess   access specifier for every created node
  * @param vecOut    [in/out] receives the created CStVarDeclNode
  * @param pOwner    optional parent node for the created vars
  * @return 0 on success (individual failures are logged), or a
@@ -1418,6 +1460,7 @@ void AppendStDecl( ObjPtr& pList, const ObjPtr& pDecl );
 gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
     CStVarDeclNode::enumVarCategory eCategory,
     bool bConstant, bool bRetain, bool bNonRetain,
+    enumVarAccessType eAccess,
     std::vector< ObjPtr >& vecOut,
     CStAstNodeBase* pOwner = nullptr );
 
@@ -1436,7 +1479,8 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
     const ObjPtr& pDeclList,
     CStVarDeclNode::enumVarCategory eCategory,
     bool bConstant, bool bRetain,
-    bool bNonRetain = false );
+    bool bNonRetain = false,
+    enumVarAccessType eAccess = vaPublic );
 }
 
 // ============================================================================
@@ -1733,6 +1777,11 @@ struct CStFunctionBlockDecl : public CStPouDeclNode
     gint32 LookupMember( CStParseContext* pCtx,
         const stdstr& strName, ObjPtr& pMemberType ) override;
 
+    bool IsSymbolResolved() const override;
+
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override;
+
     virtual std::string GetNodeInfo() const override;
 };
 
@@ -1765,14 +1814,7 @@ struct CStMethodDecl : public CStTypeDeclNode
 {
     typedef CStTypeDeclNode super;
 
-    enum enumAccessModifier {
-        amPublic,
-        amProtected,
-        amPrivate,
-        amInternal
-    };
-
-    enumAccessModifier m_eAccessModifier;
+    enumVarAccessType m_eAccessType;
     bool m_bGlobalNamespace;
     ObjPtr m_pReturnType;
     std::vector< std::string > m_vecQualifiedName;
@@ -1786,7 +1828,7 @@ struct CStMethodDecl : public CStTypeDeclNode
     std::vector< ObjPtr > m_vecExternVars;
 
     CStMethodDecl() : super(),
-        m_eAccessModifier(amPublic),
+        m_eAccessType(vaPublic),
         m_bGlobalNamespace(false)
     { SetClassId( clsid( CStMethodDecl ) ); }
 
