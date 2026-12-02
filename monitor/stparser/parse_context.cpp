@@ -1506,11 +1506,19 @@ static enumRefMatch ResolvePathInScope(
         ost.LookupAllLocal( strName, pScope, vecOut );
 
         CStSymbol* pFound = nullptr;
+        bool bLast = ( i + 1 == vecNames.size() );
         for( auto pOut : vecOut )
         {
             if( pOut->m_strName != strName )
                 continue;
-            if( !IsSymbolKindMatch( pOut, eKind ) )
+            // an intermediate namespace component is part of the
+            // path, not the target: it does not have to match
+            // the requested kind mask
+            bool bPathComp = !bLast &&
+                pOut->m_eKind == symNamespace &&
+                pOut->m_pDefScope != nullptr;
+            if( !bPathComp &&
+                !IsSymbolKindMatch( pOut, eKind ) )
                 continue;
             if( pFound == nullptr )
                 pFound = pOut;

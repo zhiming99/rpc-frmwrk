@@ -1599,15 +1599,14 @@ func_var_decls
 external_decls returns [ ObjPtr pList ]
     : e=external_decl (semicolons d+=external_decl)* opt_semicolons
     {{
-        ObjPtr pList;
         stc::var_decl::AppendStDecl(
-            pList, $e.pElemInfo );
+            $pList, $e.pElemInfo );
         for( auto& p : $d )
         {
             if( p == nullptr )
                 continue;
             stc::var_decl::AppendStDecl(
-                pList, p->pElemInfo );
+                $pList, p->pElemInfo );
         }
     }}
     ;
@@ -1620,8 +1619,8 @@ external_decl returns [ ObjPtr pElemInfo ]
         CParamList oElemInfo;
         stdstr strName;
         if( $nh.ctx )
-            strName = $nh.ctx->getText();
-        strName += "." + $gvn.ctx->getText();
+            strName = $nh.ctx->getText() + ".";
+        strName += $gvn.ctx->getText();
         StrVecPtr pvecNames( true );
         ( *pvecNames )().push_back( strName );
         oElemInfo.Push( pvecNames );
@@ -1631,7 +1630,8 @@ external_decl returns [ ObjPtr pElemInfo ]
             oElemInfo.SetObjPtr(
                 propStTypeData, $emi.pTypeInfo );
         oElemInfo.SetIntPtr(
-            4, ( guint32* )$nh.start );
+            4, ( guint32* )( $nh.ctx != nullptr ?
+                $nh.start : $gvn.start ) );
         oElemInfo.SetIntPtr(
             5, ( guint32* )$emi.stop );
         $pElemInfo = oElemInfo.GetCfg();
@@ -3634,9 +3634,8 @@ external_var_decls
         auto pCtx = pParser->GetParseContext();
         bool bConstant =
             ( $oc.tokid == stparser::TOK_CONSTANT );
-        stc::var_decl::BuildStVarDeclsForCurrentPou(
-            pCtx, $ed.pList, CStVarDeclNode::vcExternal,
-            bConstant, false, false );
+        stc::var_decl::BuildStExternalVars(
+            pCtx, $ed.pList, bConstant );
     }}
     ;
 

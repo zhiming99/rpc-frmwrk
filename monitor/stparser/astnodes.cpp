@@ -1206,17 +1206,19 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
     enumVarAccessType eAccess )
 {
     if( pctx == nullptr || pDeclList.IsEmpty() )
-        return 0;
+        return -EINVAL;
 
     auto pCtx = reinterpret_cast
         < CStParseContext* >( pctx );
     auto pScope = pCtx->m_oSymTab.GetCurrentScope();
-    if( pScope.IsEmpty() || pScope->m_pSymbol.IsEmpty() )
+    if( pScope.IsEmpty() ||
+        pScope->m_pSymbol.IsEmpty() )
         return 0;
 
     CStSymbol* pSym = pScope->m_pSymbol;
-    if( pSym->m_pDeclNode.IsEmpty() )
-        return 0;
+    if( pSym == nullptr ||
+        pSym->m_pDeclNode.IsEmpty() )
+        return -EFAULT;
 
     // only the function block declaration is built today;
     // program/function/method nodes will join here later
@@ -1261,6 +1263,174 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
         for( size_t i = nStart; i < pvecOut->size(); i++ )
             pfb->m_vecVariables.push_back(
                 ( *pvecOut )[ i ] );
+    }
+    return 0;
+}
+
+gint32 BuildStExternalVars( void* pctx,
+    const ObjPtr& pDeclList, bool bConstant )
+{
+    if( pctx == nullptr || pDeclList.IsEmpty() )
+        return 0;
+
+    ObjVecPtr pvec( pDeclList );
+    if( pvec.IsEmpty() )
+        return -EINVAL;
+
+    auto pCtx = reinterpret_cast
+        < CStParseContext* >( pctx );
+    auto& ost = pCtx->m_oSymTab;
+    auto pScope = ost.GetCurrentScope();
+    if( pScope.IsEmpty() || pScope->m_pSymbol.IsEmpty() )
+        return 0;
+
+    CStSymbol* pPouSym = pScope->m_pSymbol;
+    if( pPouSym->m_pDeclNode.IsEmpty() )
+        return 0;
+
+    // only the function block declaration is built today
+    if( pPouSym->m_pDeclNode->GetClsid() !=
+        clsid( CStFunctionBlockDecl ) )
+        return 0;
+
+    CStFunctionBlockDecl* pPou = pPouSym->m_pDeclNode;
+
+    // an external name is resolved in the scope that contains
+    // the POU, not in the POU scope: it refers to a global
+    CStScope* pOuter = pPouSym->m_pScope;
+    if( pOuter == nullptr )
+        pOuter = ost.GetCurrentScope();
+
+    for( auto& pSpec : ( *pvec )() )
+    {
+        if( pSpec.IsEmpty() )
+            continue;
+        CParamList oSpec( ( IConfigDb* )pSpec );
+
+        ObjPtr pObjNames;
+        ObjPtr pTypeInfo;
+        oSpec.GetObjPtr( 0, pObjNames );
+        oSpec.GetObjPtr( propStTypeData, pTypeInfo );
+        if( pObjNames.IsEmpty() || pTypeInfo.IsEmpty() )
+            continue;
+
+        StrVecPtr pNames( pObjNames );
+        if( pNames.IsEmpty() || ( *pNames )().empty() )
+            continue;
+
+        antlr4::Token* pStart = nullptr;
+        antlr4::Token* pStop = nullptr;
+        oSpec.GetIntPtr( 4, ( guint32*& )pStart );
+        oSpec.GetIntPtr( 5, ( guint32*& )pStop );
+
+        for( auto& strName : ( *pNames )() )
+        {
+            // an external declaration names an existing global
+            std::vector< stdstr > vecComps =
+                ost.BreakdownQualified( strName );
+            SymPtr pGlobal;
+            gint32 iOffset = -1;
+            gint32 ret = ResolveSymbolicRef( pCtx,
+                vecComps, pGlobal, iOffset, pOuter,
+                symVariable );
+            if( ERROR( ret ) || pGlobal.IsEmpty() )
+            {
+                // forward declaration or include order: retry
+                pCtx->LogWarning( pStart,
+                    "Unresolved external variable: '%s'",
+                    strName.c_str() );
+                continue;
+            }
+            if( pGlobal->m_eKind != symVariable )
+            {
+                pCtx->LogError( pStart,
+                    "External variable '%s' is not a variable.",
+                    strName.c_str() );
+                continue;
+            }
+
+            CStVarDeclNode* pGlobalVar =
+                pGlobal->m_pDeclNode;
+            if( pGlobalVar == nullptr )
+            {
+                pCtx->LogWarning( pStart,
+                    "Unresolved external variable: '%s'",
+                    strName.c_str() );
+                continue;
+            }
+
+            // build the declared type and check it against the
+            // global's type when both are concrete
+            ObjPtr pDeclType;
+            ret = type_decl::BuildStTypeNode(
+                pTypeInfo, pDeclType, pctx );
+            if( ERROR( ret ) )
+            {
+                pCtx->LogError( pStart,
+                    "Invalid external type for '%s'(%d).",
+                    strName.c_str(), ret );
+                continue;
+            }
+            CStTypeDeclNode* pdt = pDeclType;
+            if( pdt != nullptr && !pdt->IsSymbolResolved() )
+            {
+                ret = pdt->ResolveSymbol(
+                    pctx, symVarTypeMask );
+                if( ERROR( ret ) && ret != -ENOENT )
+                {
+                    pCtx->LogError( pStart,
+                        "Invalid external type for '%s'(%d).",
+                        strName.c_str(), ret );
+                    continue;
+                }
+            }
+
+            CStTypeDeclNode* pGlobalType = pGlobalVar->m_pType;
+            if( pdt != nullptr && pGlobalType != nullptr &&
+                pdt->IsSymbolResolved() &&
+                pGlobalType->IsSymbolResolved() &&
+                pdt->m_iDirectType !=
+                    pGlobalType->m_iDirectType )
+            {
+                pCtx->LogError( pStart,
+                    "External variable '%s' type mismatch.",
+                    strName.c_str() );
+                continue;
+            }
+
+            // skip a duplicate declaration of the same global
+            bool bDup = false;
+            for( auto& pCur : pPou->m_vecExternalVars )
+            {
+                CStVarDeclNode* pv = pCur;
+                if( pv != nullptr &&
+                    pv->m_strName == strName )
+                {
+                    bDup = true;
+                    break;
+                }
+            }
+            if( bDup )
+                continue;
+
+            ObjPtr pExt;
+            pExt.NewObj( clsid( CStVarDeclNode ) );
+            auto pe = ( CStVarDeclNode* )pExt;
+            pe->m_strName = strName;
+            pe->m_vecNames.push_back( strName );
+            if( !pGlobalVar->m_pType.IsEmpty() )
+                pe->m_pType = pGlobalVar->m_pType;
+            else
+                pe->m_pType = pDeclType;
+            pe->m_eCategory = CStVarDeclNode::vcExternal;
+            pe->m_bExternal = true;
+            pe->m_bConstant = bConstant;
+            if( bConstant )
+                pe->m_eQualifier =
+                    CStVarDeclNode::vqConstant;
+            pe->SetParent( ( CStAstNodeBase* )pPou );
+            pPou->m_vecExternalVars.push_back( pExt );
+        }
     }
     return 0;
 }
@@ -2019,6 +2189,25 @@ gint32 GetPouMemberType(
     CStVarDeclNode* pv = pMember->m_pDeclNode;
     if( pv == nullptr || pv->m_pType.IsEmpty() )
         return -ENOENT;
+
+    // a member reached through an instance is part of the FB's
+    // interface: only input, output and inout variables are
+    // visible.  Local, temp and stat variables are private to
+    // the unit and are reached inside it by their bare name,
+    // THIS or SUPER.  An external variable is not a member at
+    // all: its declared (possibly qualified) name refers to a
+    // global variable, and it is accessed by that name, never
+    // through an instance.
+    switch( pv->m_eCategory )
+    {
+    case CStVarDeclNode::vcInput:
+    case CStVarDeclNode::vcOutput:
+    case CStVarDeclNode::vcInOut:
+        break;
+    default:
+        return -EINVAL;
+    }
+
     pType = pv->m_pType;
     return 0;
 }
@@ -2152,7 +2341,14 @@ gint32 CStFunctionBlockDecl::LookupMember(
 
 bool CStFunctionBlockDecl::IsSymbolResolved() const
 {
-    return false;
+    // the FB declaration is usable once its symbol and POU
+    // scope are linked; base and member types are resolved on
+    // demand by LookupMember.  A node that is being resolved or
+    // turned out cyclic is never reported as resolved.
+    if( m_iState == tsInProgress || m_iState == tsInvalid )
+        return false;
+    return m_pSymbol != nullptr &&
+        m_pSymbol->m_pDefScope != nullptr;
 }
 
 gint32 CStFunctionBlockDecl::ResolveSymbol(

@@ -1481,6 +1481,22 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
     bool bConstant, bool bRetain,
     bool bNonRetain = false,
     enumVarAccessType eAccess = vaPublic );
+
+/**
+ * @brief Record the external variables of the current POU
+ *
+ * Each descriptor names a (possibly qualified) global variable
+ * with a type contract.  The name is resolved in the scope that
+ * contains the POU, never declared in the POU scope: an
+ * external declaration refers to an existing global.  A
+ * CStVarDeclNode with vcExternal and m_bExternal is appended to
+ * the POU's m_vecExternalVars (no symbol of its own).
+ *
+ * An unresolved global or a type mismatch is logged and
+ * skipped; a mismatch is a hard error.
+ */
+gint32 BuildStExternalVars( void* pctx, const ObjPtr& pDeclList,
+    bool bConstant = false );
 }
 
 // ============================================================================
@@ -1708,6 +1724,9 @@ struct CStPouDeclNode : public CStTypeDeclNode
 
     enumPouType m_ePouType;
     bool m_bInternal = false;
+    // declarations from VAR_EXTERNAL: references to global
+    // variables, not POU-scope members
+    std::vector< ObjPtr > m_vecExternalVars;
 
     CStPouDeclNode() : super()
     {}
