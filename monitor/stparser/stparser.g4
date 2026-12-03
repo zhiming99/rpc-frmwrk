@@ -1614,7 +1614,7 @@ external_decls returns [ ObjPtr pList ]
 external_decl returns [ ObjPtr pElemInfo ]
     : ( nh=namespace_hierarchy TOK_DOT )?
         gvn=global_var_name TOK_COLON
-        emi=external_member_init
+        emi=external_spec
     {{
         CParamList oElemInfo;
         stdstr strName;
@@ -3611,8 +3611,8 @@ class_instance_name
     : instance_path (caret_list)*
     ;
 
-// External member init
-external_member_init returns [ ObjPtr pTypeInfo ]
+// External sepc
+external_spec returns [ ObjPtr pTypeInfo ]
     : ss=simple_spec
     {{ $pTypeInfo = $ss.pTypeInfo; }}
     | as=array_spec

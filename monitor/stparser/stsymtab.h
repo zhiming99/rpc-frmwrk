@@ -382,7 +382,7 @@ private:
     ScopePtr m_pGlobal;
     ScopeStack m_stackScopes;
     std::unordered_map< ObjPtr, RESOLVE_FUNC  > m_mapUnresolved;
-    std::deque< ObjPtr > m_queUnresovedSeq;
+    std::deque< ObjPtr > m_queUnresolvedSeq;
     gint32 m_iSeqNo = 0;
     std::vector< CStSymbol* > m_vecSymSeq;
 
@@ -605,9 +605,15 @@ public:
      * Registering the same node twice is a no-op; the first
      * closure stays queued.
      */
-    void AddUnsolved( ObjPtr pCtx,
+    gint32 AddUnsolved( ObjPtr pCtx,
         RESOLVE_FUNC resolve,
         CStSymbol* pSym = nullptr );
+
+    // readd a symbol to the last of the unresolved queue
+    gint32 ReaddUnsolved(
+        ObjPtr pCtx,
+        RESOLVE_FUNC resolve,
+        CStSymbol* pSym );
 
     //! drop a node from the retry map; call it on success
     void AddSolved(

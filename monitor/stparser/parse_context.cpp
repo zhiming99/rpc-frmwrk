@@ -2048,11 +2048,12 @@ gint32 ResolveInplaceTypeRef( void* pctx,
     if( pSym.IsEmpty() || pSym->m_pDeclNode.IsEmpty() )
         return -ENOENT;
 
-    // an unnamed in-place declaration shares the declared
-    // type's node.  An ambiguous node is a placeholder for a
-    // declaration still being resolved and will be replaced
-    // by a concrete node, so report a retryable miss instead
-    // and let the caller build its own placeholder
+    // an unnamed in-place declaration shares the
+    // declared type's node.  An ambiguous node is a
+    // placeholder for a declaration still being
+    // resolved and will be replaced by a concrete
+    // node, so report a retryable miss instead and let
+    // the caller build its own placeholder
     if( pSym->m_pDeclNode->GetClsid() ==
         clsid( CStAmbiguousTypeDeclNode ) )
         return -ENOENT;

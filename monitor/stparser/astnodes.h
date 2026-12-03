@@ -1751,7 +1751,10 @@ struct CStProgramDecl : public CStPouDeclNode
     std::vector< std::string > m_vecUsingNamespaces;
 
     CStProgramDecl() : super()
-    { m_ePouType = ptProgram; SetClassId( clsid( CStProgramDecl ) ); }
+    {
+        m_ePouType = ptProgram;
+        SetClassId( clsid( CStProgramDecl ) );
+    }
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -1791,7 +1794,10 @@ struct CStFunctionBlockDecl : public CStPouDeclNode
 
     CStFunctionBlockDecl() : super(),
         m_eModifier(fbmNone)
-    { m_ePouType = ptFunctionBlock; SetClassId( clsid( CStFunctionBlockDecl ) ); }
+    {
+        m_ePouType = ptFunctionBlock;
+        SetClassId( clsid( CStFunctionBlockDecl ) );
+    }
 
     gint32 LookupMember( CStParseContext* pCtx,
         const stdstr& strName, ObjPtr& pMemberType ) override;

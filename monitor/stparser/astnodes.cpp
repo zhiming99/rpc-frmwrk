@@ -923,8 +923,9 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
     if( ERROR( ret ) )
         return -EINVAL;
 
-    // a reference is marked by its rank in the type data, and
-    // must be checked before the referenced type's own kind
+    // a reference is marked by its rank in the type
+    // data, and must be checked before the referenced
+    // type's own kind
     ObjPtr pTypeData;
     oInfo.GetObjPtr( propStTypeData, pTypeData );
     if( !pTypeData.IsEmpty() )
@@ -937,9 +938,10 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
                 pTypeInfo, pTypeNode );
     }
 
-    // an in-place declaration of a named type shares the
-    // declared type's node, so an alias of an array or a
-    // struct keeps its identity for the code generator
+    // an in-place declaration of a named type shares
+    // the declared type's node, so an alias of an
+    // array or a struct keeps its identity for the
+    // code generator
     if( IsDerivedType( iType ) && pctx != nullptr )
     {
         ObjPtr pTypeInit;
@@ -949,8 +951,8 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
         if( pTypeInit.IsEmpty() && !strName.empty() )
         {
             ObjPtr pTarget;
-            // the bare name may be a data type, an FB, a
-            // class or an interface instance type
+            // the bare name may be a data type, an FB,
+            // a class or an interface instance type
             ret = ResolveInplaceTypeRef(
                 pctx, strName, pTarget, symVarTypeMask );
             if( SUCCEEDED( ret ) &&
@@ -965,9 +967,10 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
         }
     }
 
-    // an inline array is marked by TOK_ARRAY in prop 1; a
-    // bare array type name goes through simple_type_access
-    // instead, see BuildStArrayTypeNode
+    // an inline array is marked by TOK_ARRAY in prop
+    // 1; a bare array type name goes through
+    // simple_type_access instead, see
+    // BuildStArrayTypeNode
     if( IsArrayType( iType ) )
         return BuildStArrayTypeNode( pTypeInfo, pTypeNode );
 
@@ -978,8 +981,9 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
     if( IsStringType( iType ) )
         return BuildStStringTypeNode( pTypeInfo, pTypeNode );
 
-    // a subrange spec carries its CStSubrangeNode in the type
-    // data; an elementary name alone has no other marker
+    // a subrange spec carries its CStSubrangeNode in
+    // the type data; an elementary name alone has no
+    // other marker
     if( !pTypeData.IsEmpty() &&
         pTypeData->GetClsid() == clsid( CStSubrangeNode ) )
         return BuildStSubrangeTypeNode( pTypeInfo, pTypeNode );
@@ -1125,10 +1129,11 @@ gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
             continue;
         }
 
-        // resolve a type that is not concrete yet, e.g. an
-        // inline array whose element is a named type or an FB,
-        // so member access and the subscript chain work.  A
-        // forward reference stays unresolved for a retry.
+        // resolve a type that is not concrete yet,
+        // e.g. an inline array whose element is a
+        // named type or an FB, so member access and
+        // the subscript chain work.  A forward
+        // reference stays unresolved for a retry.
         CStTypeDeclNode* ptdType = pTypeNode;
         if( ptdType != nullptr &&
             !ptdType->IsSymbolResolved() )
@@ -1136,7 +1141,9 @@ gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
             ret = ptdType->ResolveSymbol(
                 pctx, symVarTypeMask );
             if( ret == -ENOENT )
+            {
                 ret = 0;   // forward reference, retried later
+            }
             else if( ERROR( ret ) )
             {
                 pCtx->LogError( pStart,
@@ -1208,63 +1215,75 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
     if( pctx == nullptr || pDeclList.IsEmpty() )
         return -EINVAL;
 
-    auto pCtx = reinterpret_cast
-        < CStParseContext* >( pctx );
-    auto pScope = pCtx->m_oSymTab.GetCurrentScope();
-    if( pScope.IsEmpty() ||
-        pScope->m_pSymbol.IsEmpty() )
-        return 0;
+    gint32 ret = 0;
+    do{
+        auto pCtx = reinterpret_cast
+            < CStParseContext* >( pctx );
+        auto pScope = pCtx->m_oSymTab.GetCurrentScope();
+        if( pScope.IsEmpty() ||
+            pScope->m_pSymbol.IsEmpty() )
+        {
+            ret = -EFAULT;
+            break;
+        }
 
-    CStSymbol* pSym = pScope->m_pSymbol;
-    if( pSym == nullptr ||
-        pSym->m_pDeclNode.IsEmpty() )
-        return -EFAULT;
+        CStSymbol* pSym = pScope->m_pSymbol;
+        if( pSym == nullptr ||
+            pSym->m_pDeclNode.IsEmpty() )
+        {
+            ret = -EFAULT;
+            break;
+        }
 
-    // only the function block declaration is built today;
-    // program/function/method nodes will join here later
-    if( pSym->m_pDeclNode->GetClsid() !=
-        clsid( CStFunctionBlockDecl ) )
-        return 0;
+        // only the function block declaration is built
+        // today; program/function/method nodes will
+        // join here later
+        if( pSym->m_pDeclNode->GetClsid() !=
+            clsid( CStFunctionBlockDecl ) )
+            break;
 
-    CStFunctionBlockDecl* pfb = pSym->m_pDeclNode;
+        CStFunctionBlockDecl* pfb = pSym->m_pDeclNode;
 
-    std::vector< ObjPtr >* pvecOut = nullptr;
-    switch( eCategory )
-    {
-    case CStVarDeclNode::vcInput:
-        pvecOut = &pfb->m_vecInputVars;
-        break;
-    case CStVarDeclNode::vcOutput:
-        pvecOut = &pfb->m_vecOutputVars;
-        break;
-    case CStVarDeclNode::vcInOut:
-        pvecOut = &pfb->m_vecInOutVars;
-        break;
-    case CStVarDeclNode::vcLocal:
-        pvecOut = &pfb->m_vecLocalVars;
-        break;
-    case CStVarDeclNode::vcTemp:
-        pvecOut = &pfb->m_vecTempVars;
-        break;
-    default:
-        pvecOut = &pfb->m_vecVariables;
-        break;
-    }
+        std::vector< ObjPtr >* pvecOut = nullptr;
+        switch( eCategory )
+        {
+        case CStVarDeclNode::vcInput:
+            pvecOut = &pfb->m_vecInputVars;
+            break;
+        case CStVarDeclNode::vcOutput:
+            pvecOut = &pfb->m_vecOutputVars;
+            break;
+        case CStVarDeclNode::vcInOut:
+            pvecOut = &pfb->m_vecInOutVars;
+            break;
+        case CStVarDeclNode::vcLocal:
+            pvecOut = &pfb->m_vecLocalVars;
+            break;
+        case CStVarDeclNode::vcTemp:
+            pvecOut = &pfb->m_vecTempVars;
+            break;
+        default:
+            pvecOut = &pfb->m_vecVariables;
+            break;
+        }
 
-    size_t nStart = pvecOut->size();
-    gint32 ret = BuildStVarDecls( pctx, pDeclList,
-        eCategory, bConstant, bRetain, bNonRetain,
-        eAccess, *pvecOut, ( CStAstNodeBase* )pfb );
-    if( ERROR( ret ) )
-        return ret;
+        size_t nStart = pvecOut->size();
+        gint32 ret = BuildStVarDecls( pctx, pDeclList,
+            eCategory, bConstant, bRetain, bNonRetain,
+            eAccess, *pvecOut, ( CStAstNodeBase* )pfb );
 
-    if( pvecOut != &pfb->m_vecVariables )
-    {
-        for( size_t i = nStart; i < pvecOut->size(); i++ )
-            pfb->m_vecVariables.push_back(
-                ( *pvecOut )[ i ] );
-    }
-    return 0;
+        if( ERROR( ret ) && ret != -ENOENT )
+            break;
+
+        if( pvecOut != &pfb->m_vecVariables )
+        {
+            size_t i = nStart;
+            for( ; i < pvecOut->size(); i++ )
+                pfb->m_vecVariables.push_back(
+                    ( *pvecOut )[ i ] );
+        }
+    }while( 0 );
+    return ret;
 }
 
 gint32 BuildStExternalVars( void* pctx,
@@ -1281,22 +1300,26 @@ gint32 BuildStExternalVars( void* pctx,
         < CStParseContext* >( pctx );
     auto& ost = pCtx->m_oSymTab;
     auto pScope = ost.GetCurrentScope();
-    if( pScope.IsEmpty() || pScope->m_pSymbol.IsEmpty() )
+
+    if( pScope.IsEmpty() ||
+        pScope->m_pSymbol.IsEmpty() )
         return 0;
 
     CStSymbol* pPouSym = pScope->m_pSymbol;
     if( pPouSym->m_pDeclNode.IsEmpty() )
         return 0;
 
-    // only the function block declaration is built today
+    // only the function block declaration is built
+    // today
     if( pPouSym->m_pDeclNode->GetClsid() !=
         clsid( CStFunctionBlockDecl ) )
         return 0;
 
     CStFunctionBlockDecl* pPou = pPouSym->m_pDeclNode;
 
-    // an external name is resolved in the scope that contains
-    // the POU, not in the POU scope: it refers to a global
+    // an external name is resolved in the scope that
+    // contains the POU, not in the POU scope: it
+    // refers to a global
     CStScope* pOuter = pPouSym->m_pScope;
     if( pOuter == nullptr )
         pOuter = ost.GetCurrentScope();
@@ -1325,7 +1348,8 @@ gint32 BuildStExternalVars( void* pctx,
 
         for( auto& strName : ( *pNames )() )
         {
-            // an external declaration names an existing global
+            // an external declaration names an
+            // existing global
             std::vector< stdstr > vecComps =
                 ost.BreakdownQualified( strName );
             SymPtr pGlobal;
@@ -1335,7 +1359,8 @@ gint32 BuildStExternalVars( void* pctx,
                 symVariable );
             if( ERROR( ret ) || pGlobal.IsEmpty() )
             {
-                // forward declaration or include order: retry
+                // forward declaration or include
+                // order: retry
                 pCtx->LogWarning( pStart,
                     "Unresolved external variable: '%s'",
                     strName.c_str() );
@@ -1359,8 +1384,18 @@ gint32 BuildStExternalVars( void* pctx,
                 continue;
             }
 
-            // build the declared type and check it against the
-            // global's type when both are concrete
+            if( pGlobalVar->m_eCategory !=
+                CStVarDeclNode::vcGlobal )
+            {
+                pCtx->LogError( pStart,
+                    "External variable '%s' is not a"
+                    "globval variable.",
+                    strName.c_str() );
+                continue;
+            }
+            // build the declared type and check it
+            // against the global's type when both are
+            // concrete
             ObjPtr pDeclType;
             ret = type_decl::BuildStTypeNode(
                 pTypeInfo, pDeclType, pctx );
@@ -1398,7 +1433,8 @@ gint32 BuildStExternalVars( void* pctx,
                 continue;
             }
 
-            // skip a duplicate declaration of the same global
+            // skip a duplicate declaration of the same
+            // global
             bool bDup = false;
             for( auto& pCur : pPou->m_vecExternalVars )
             {

@@ -278,20 +278,22 @@ SymPtr CStSymbolTable::DeclareScopeOwner(
     return pSym;
 }
 
-void CStSymbolTable::AddUnsolved(
+gint32 CStSymbolTable::AddUnsolved(
     ObjPtr pCtx,
     RESOLVE_FUNC resolve,
     CStSymbol* pSym )
 {
     // a node is queued at most once: its first closure stays,
-    // and its symbol was already moved to m_queUnresovedSeq,
+    // and its symbol was already moved to m_queUnresolvedSeq,
     // so a repeated registration must not push it again
+    if( pSym == nullptr )
+        return -EINVAL;
+
     auto itrMap = m_mapUnresolved.find( pCtx );
     if( itrMap != m_mapUnresolved.end() )
-        return;
+        return -EEXIST;
+
     m_mapUnresolved.insert( { pCtx, resolve } );
-    if( pSym == nullptr )
-        return;
     auto itr = m_vecSymSeq.begin();
     while( itr != m_vecSymSeq.end() )
     {
@@ -301,11 +303,41 @@ void CStSymbolTable::AddUnsolved(
             // save the pointer before erasing: the iterator
             // is invalid afterwards
             m_vecSymSeq.erase( itr );
-            m_queUnresovedSeq.push_back( pCurSym );
+            m_queUnresolvedSeq.push_back( pCurSym );
             break;
         }
         itr++;
     }
+    return 0;
+}
+
+gint32 CStSymbolTable::ReaddUnsolved(
+    ObjPtr pCtx,
+    RESOLVE_FUNC resolve,
+    CStSymbol* pSym )
+{
+    // a node is queued at most once: its first closure stays,
+    // and its symbol was already moved to m_queUnresolvedSeq,
+    // so a repeated registration must not push it again
+    auto itrMap = m_mapUnresolved.find( pCtx );
+    if( itrMap == m_mapUnresolved.end() )
+        return -ENOENT;
+
+    auto itr = m_queUnresolvedSeq.begin();
+    while( itr != m_queUnresolvedSeq.end() )
+    {
+        CStSymbol* pCurSym = *itr;
+        if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
+        {
+            // save the pointer before erasing: the iterator
+            // is invalid afterwards
+            m_queUnresolvedSeq.erase( itr );
+            m_queUnresolvedSeq.push_back( *itr );
+            break;
+        }
+        itr++;
+    }
+    return 0;
 }
 
 void CStSymbolTable::AddSolved(
@@ -314,15 +346,15 @@ void CStSymbolTable::AddSolved(
     m_mapUnresolved.erase( pCtx );
     if( pSym == nullptr )
         return;
-    auto itr = m_queUnresovedSeq.begin();
-    while( itr != m_queUnresovedSeq.end() )
+    auto itr = m_queUnresolvedSeq.begin();
+    while( itr != m_queUnresolvedSeq.end() )
     {
         CStSymbol* pCurSym = *itr;
         if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
         {
             // save the pointer before erasing: the iterator
             // is invalid afterwards
-            m_queUnresovedSeq.erase( itr );
+            m_queUnresolvedSeq.erase( itr );
             m_vecSymSeq.push_back( pCurSym );
             break;
         }
