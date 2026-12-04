@@ -1748,6 +1748,7 @@ struct CStProgramDecl : public CStPouDeclNode
     std::vector< ObjPtr > m_vecInOutVars;
     std::vector< ObjPtr > m_vecLocalVars;
     std::vector< ObjPtr > m_vecTempVars;
+    std::vector< ObjPtr > m_vecAccessVars;
     std::vector< std::string > m_vecUsingNamespaces;
 
     CStProgramDecl() : super()
@@ -1850,7 +1851,6 @@ struct CStMethodDecl : public CStTypeDeclNode
     std::vector< ObjPtr > m_vecInOutVars;
     std::vector< ObjPtr > m_vecLocalVars;
     std::vector< ObjPtr > m_vecTempVars;
-    std::vector< ObjPtr > m_vecExternVars;
 
     CStMethodDecl() : super(),
         m_eAccessType(vaPublic),
