@@ -63,6 +63,7 @@ options { tokenVocab=stlexer; }
 
 @parser::context {
 #include "rpc.h"
+#include "stbase.h"
 //#include "astnodes.h"
 //#include "stsymtab.h"
 using namespace rpcf;
@@ -390,19 +391,55 @@ global_var_access
     : opt_tokid_dot identifier opt_dot_tokid
     ;
 
-symbolic_variable
-    : ( this_notation | instance_path TOK_DOT )? var_access_or_multi_elem
+symbolic_variable returns [ ObjPtr pExpr ]
+    : ( has_this=this_notation | sn=super_notation
+    | nh=namespace_hierarchy TOK_DOT )?
+    va = var_access_and_multi_elem
+    {
+        auto psvr = ( CStSymbolicVariableRef*)$va.pExpr;
+        if( $has_this.ctx )
+            psvr->m_bThis = true;
+        if( $sn.ctx )
+            psvr->m_bSuper = true;
+        if( $nh.ctx )
+            psvr->m_strQualified = $nh.ctx->getText();
+        $pExpr = $va.pExpr;
+    }
     ;
 
-var_access_or_multi_elem
+var_access_and_multi_elem returns [ ObjPtr pExpr ]
     // equivalent to the spec's rule
     // ( var_access | multi_elem_var )
-    : var_access multi_elem_chain?
+    : va=var_access melc=multi_elem_chain?
+    {
+        auto psvr = ( CStSymbolicVariableRef*)$va.pExpr;
+        if( $melc.ctx && !$melc.pvecMec.IsEmpty() )
+        {
+            psvr->m_vecMultiElemChain =
+                ( *ObjVecPtr( $melc.pvecMec ))();
+            auto& vecElems = psvr->m_vecMultiElemChain;
+            if( vecElems.size() )
+            {
+                CStAstNodeBase* p = vecElems[ 0 ];
+                p->SetParent( psvr );
+            }
+        }
+        $pExpr = $va.pExpr;
+    }
     ;
 
-var_access
+var_access returns [ObjPtr pExpr]
     : ref_deref
+    { $pExpr = $ref_deref.pExpr; }
     | variable_name
+    {
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStSymbolicVariableRef ) );
+        auto psv = ( CStSymbolicVariableRef* )pObj;
+        psv->m_strVarName =
+            $variable_name.ctx->getText();
+        $pExpr = pObj;
+    }
     ;
 
 variable_name
@@ -413,28 +450,118 @@ keywords_var_name
     : keywords
     ;
 
-multi_elem_chain
-    : ( subscript_list | struct_variable )+
+multi_elem_chain returns [ ObjPtr pvecMec ]
+    : me+= multi_elem_item+
+    {{
+        ObjVecPtr pvecMec( true );
+        auto& vecMec = ( *pvecMec )();
+        for( auto* pe : $me )
+        {
+            if( pe != nullptr && !pe->pItem.IsEmpty() )
+                vecMec.push_back( pe->pItem );
+        }
+        for( auto itr = vecMec.rbegin();
+            itr != vecMec.rend(); itr++ )
+        {
+            if( itr + 1 != vecMec.rend() )
+            {
+                CStAstNodeBase* pChild = *itr;
+                CStAstNodeBase* pParent = *(itr+1);
+                pChild->SetParent( pParent );
+            }
+        }
+        $pvecMec = pvecMec;
+    }}
     ;
 
-struct_variable
-    : TOK_DOT struct_elem_select
+multi_elem_item returns [ ObjPtr pItem ]
+    : sl =subscript_list
+    {
+        // returns an ObjVecPtr
+        $pItem = $sl.pExprList;
+    }
+    | sv =struct_variable
+    {
+        // returns a CStSymbolicVariableRef
+        $pItem = $sv.pExpr;
+    }
     ;
 
-struct_elem_select
+struct_variable returns [ ObjPtr pExpr ]
+    : TOK_DOT ses=struct_elem_select
+    { $pExpr = $ses.pExpr; }
+    ;
+
+struct_elem_select returns [ ObjPtr pExpr ]
     : var_access
+    {
+        // replace object CStSymbolicVariableRef with
+        // CStMemberAccessExpr
+        do{
+            auto psvr = ( CStSymbolicVariableRef* )
+                $var_access.pExpr;
+            if( psvr == nullptr )
+                break;
+
+            ObjPtr pObj;
+            pObj.NewObj(
+                clsid( CStMemberAccessExpr ) );
+            auto pmae =
+                ( CStMemberAccessExpr* )pObj;
+
+            if( psvr->IsReference() )
+            {
+                // ref_deref
+                pmae->m_iRefRank = psvr->m_iRefRank;
+            }
+
+            pmae->m_strMember = psvr->m_strVarName;
+            pmae->SetTokens(
+                psvr->m_pStart, psvr->m_pStop );
+
+            $pExpr = pObj;
+
+        }while( 0 );
+    }
     ;
 
-subscript_list
+subscript_list returns [ ObjPtr pExprList ]
     : TOK_LBRACKET expr_list TOK_RBRACKET
+    {
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStSubscriptList ) );
+        auto p = ( CStSubscriptList* )pObj;
+        ObjVecPtr pvecObjs( $expr_list.pExprList );
+        if( pvecObjs.IsEmpty() )
+        {
+            // TODO: emit error
+        }
+        else
+        {
+            p->m_vecIndices = ( *pvecObjs )();
+            $pExprList = pObj;
+        }
+    }
     ;
 
-expr_list
-    : expression ( TOK_COMMA expression )*
+expr_list returns [ ObjPtr pExprList ]
+    : e1=expression ( TOK_COMMA e2+=expression )*
+    {
+        ObjVecPtr pvecObjs;
+        pvecObjs.NewObj();
+        (*pvecObjs)().push_back( $e1.pExpr );
+        for( auto& elem : $e2 )
+            (*pvecObjs)().push_back( elem->pExpr );
+        $pExprList = pvecObjs;
+    }
     ;
 
 this_notation
     : TOK_THIS TOK_DOT
+    ;
+
+super_notation
+    : TOK_SUPER TOK_DOT
     ;
 
 // ============================================================
@@ -670,113 +797,18 @@ primary_expr returns [ ObjPtr pExpr ]
     : constant
     {  $pExpr = $constant.pNode; }
     | ev=enum_value
-    {
-        CStEnumValueRef* pref = $ev.pNode;
+    {{
         auto pParser = static_cast< CStParser* >( this );
-        auto pCtx = pParser->GetParseContext();
-        auto& ost = pCtx->m_oSymTab;
-        if( pref->m_strQualified.size() )
-        {
-            // enum_value covers both enum and namedval.
-            // we need to descriminate betwwen enum and
-            // namedval
-            std::vector< stdstr > vecComps =
-                ost.BreakdownQualified(
-                    pref->m_strQualified );
-
-            auto pScope = ost.GetCurrentScope();
-            SymPtr pSym;
-            gint32 iType = -1;
-
-            auto ret = ResolveTypeToDirectType(
-                pCtx, vecComps, symDataType,
-                pScope, pSym, iType );
-
-            if( ERROR( ret ) )
-            {
-                // TODO: add an CStAmbiguousValueRef
-                break;
-            }
-
-            if( iType == RuleEnum_type_decl )
-            {
-                pref->m_pDeclNode = pSym->m_pDeclNode;
-                CStEnumTypeDeclNode* petd =
-                    pSym->m_pDeclNode;
-
-                auto& vecNames = petd->m_vecValNames;
-                size_t i = 0;
-                for( ; i < vecNames.size(); i++ )
-                {
-                    if( vecNames[ i ] ==
-                        pref->m_strValue )
-                        break;
-                }
-                if( i < vecNames.size() )
-                {
-                    pref->m_iIndex = i;
-                    $pExpr = pref;
-                }
-                else
-                {
-                    // TODO: emit error
-                }
-            }
-            else if( iType == RuleNamedval_type_decl  )
-            {
-                // replace with CStNamedvalValueRef
-                ObjPtr pObj;
-                pObj.NewObj(
-                    clsid( CStNamedvalValueRef ) );
-
-                CStNamedvalValueRef* pnref = pObj; 
-                CStNamedvalTypeDeclNode* pntd =
-                    pSym->m_pDeclNode;
-                auto& vecNames =
-                    pntd->m_vecValNames;
-
-                pnref->m_strValue = pref->m_strValue;
-                pnref->m_strQualified =
-                    pref->m_strQualified;
-
-                pnref->SetTokens(
-                    pref->m_pStart, pref->m_pStop );
-
-                size_t i = 0;
-                for( ; i < vecNames.size(); i++ )
-                {
-                    if( vecNames[ i ] ==
-                        pref->m_strValue )
-                        break;
-                }
-                if( i < vecNames.size() )
-                {
-                    pnref->m_iIndex = i;
-                    $pExpr = pnref;
-                }
-                else
-                {
-                    // TODO: emit error
-                }
-            }
-            else
-            {
-                pCtx->LogError( $ev.start,
-                    "Error resolving type for '%s'.",
-                    $ev.ctx->getText().c_str() );
-            }
-        }
-        else
-        {
-            // TODO: discriminate a single identifer
-            // between enum/named/variable
-
-        }
-    }
+        $pExpr = stc::primary_expr::BuildStValueRefNode(
+            pParser->GetParseContext(), $ev.pNode,
+            $ev.ctx->getText().c_str(),
+            $ev.start, $ev.stop );
+    }}
+    | namedval_value
+     {  /* unreachable alternative */ }
     | va=variable_access
-    // namedval_value is covered by enum_value
-    // | namedval_value
-    // {  $pExpr = $namedval_value.pNode; }
+    { $pExpr = $va.pExpr; }
+
     | func_call
     | invocation
     | ref_value
@@ -786,8 +818,21 @@ primary_expr returns [ ObjPtr pExpr ]
     }}
     ;
 
-variable_access
-    : symbolic_variable multibit_part_access?
+variable_access returns [ ObjPtr pExpr ]
+    : sv=symbolic_variable mpa=multibit_part_access?
+    {
+        auto psvr = ( CStSymbolicVariableRef*)$sv.pExpr;
+        if( $mpa.ctx )
+        {
+            psvr->m_oMbaValue = $mpa.oValPair;
+            psvr->SetTokens( $sv.start, $mpa.stop );
+        }
+        else
+        {
+            psvr->SetTokens( $sv.start, $sv.stop );
+        }
+        $pExpr = $sv.pExpr;
+    }
     ;
 
 func_call
@@ -808,7 +853,8 @@ constant returns [ ObjPtr pNode ]
         ObjPtr pNode;
         pNode.NewObj( clsid( CStConstValueNode ) );
         auto pConst = ( CStConstValueNode* )pNode;
-        pConst->m_oValue = $nl.pair;
+        pConst->m_oValue = { $nl.pair.first,
+             Variant( $nl.pair.second ) };
         $pNode = pNode;
     }}
     | sl = string_literal
@@ -816,7 +862,8 @@ constant returns [ ObjPtr pNode ]
         ObjPtr pNode;
         pNode.NewObj( clsid( CStConstValueNode ) );
         auto pConst = ( CStConstValueNode* )pNode;
-        pConst->m_oValue = $sl.pair;
+        pConst->m_oValue = { $sl.pair.first,
+             Variant( $sl.pair.second ) };
         $pNode = pNode;
     }}
     | tl = time_literal
@@ -824,7 +871,8 @@ constant returns [ ObjPtr pNode ]
         ObjPtr pNode;
         pNode.NewObj( clsid( CStConstValueNode ) );
         auto pConst = ( CStConstValueNode* )pNode;
-        pConst->m_oValue = $tl.pair;
+        pConst->m_oValue = { $tl.pair.first,
+             Variant( $tl.pair.second ) };
         $pNode = pNode;
     }}
     | bl = bool_literal
@@ -832,7 +880,8 @@ constant returns [ ObjPtr pNode ]
         ObjPtr pNode;
         pNode.NewObj( clsid( CStConstValueNode ) );
         auto pConst = ( CStConstValueNode* )pNode;
-        pConst->m_oValue = $bl.pair;
+        pConst->m_oValue = { $bl.pair.first,
+             Variant( $bl.pair.second ) };
         $pNode = pNode;
     }}
     | bsl = bit_str_literal
@@ -840,7 +889,8 @@ constant returns [ ObjPtr pNode ]
         ObjPtr pNode;
         pNode.NewObj( clsid( CStConstValueNode ) );
         auto pConst = ( CStConstValueNode* )pNode;
-        pConst->m_oValue = $bsl.pair;
+        pConst->m_oValue = { $bsl.pair.first,
+             Variant( $bsl.pair.second ) };
         $pNode = pNode;
     }}
     ;
@@ -1127,10 +1177,19 @@ stmt_list
     : ( statement semicolons )*
     ;
 
-assignment_statement
+assignment_statement returns [ ObjPtr pAssign ]
     // extended the iec 61131-3 spec. the origin
     // syntax is 'expression TOK_ASSIGN expression'
-    : expression (TOK_ASSIGN expression )*
+    : lhs=expression (TOK_ASSIGN rhs=expression )?
+    {
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStAssignStmt ) );
+        auto pas = ( CStAssignStmt* )pObj;
+        pas->m_pLValue = $lhs.pExpr;
+        if( $rhs.ctx )
+            pas->m_pRValue = $rhs.pExpr;
+        $pAssign = pObj;
+    }
     ;
 
 assignment_attempt
@@ -1244,15 +1303,85 @@ ref_assign:
 // Function Block Declaration
 // ============================================================
 
-fb_decl
-    : TOK_FUNCTION_BLOCK opt_internal fb_modifier? derived_fb_name
-      using_directive_list?
-      extends_clause?
-      implements_clause?
+fb_decl returns [ ObjPtr pDecl ]
+    : TOK_FUNCTION_BLOCK intro=opt_internal
+      fbm=fb_modifier? name=derived_fb_name
+      udl=using_directive_list?
+      ec=extends_clause?
+      ic=implements_clause?
+      {{
+          auto pParser =
+              static_cast< CStParser* >( this );
+          auto pCtx = pParser->GetParseContext();
+          auto& ost = pCtx->m_oSymTab;
+
+          ObjPtr pObj;
+          pObj.NewObj( clsid( CStFunctionBlockDecl ) );
+          auto pfb = ( CStFunctionBlockDecl* )pObj;
+          std::string strName = $name.ctx->getText();
+          pfb->m_iTypeId = stparser::RuleFb_decl;
+          pfb->m_iDirectType = stparser::RuleFb_decl;
+          pfb->m_bInternal =
+              ( $intro.ctx->TOK_INTERNAL() != nullptr );
+          if( $fbm.ctx != nullptr )
+              pfb->m_eModifier =
+                  ( CStFunctionBlockDecl::enumModifier )
+                  $fbm.iMod;
+          if( $ec.ctx != nullptr )
+              pfb->m_strExtends = $ec.strBase;
+          if( $ic.ctx != nullptr &&
+              !$ic.pNames.IsEmpty() )
+          {
+              StrVecPtr pNames( $ic.pNames );
+              if( !pNames.IsEmpty() )
+                  for( auto& elem : ( *pNames )() )
+                      pfb->m_vecImplements.push_back( elem );
+          }
+
+          USINGS_ARR vecUsings;
+          if( $udl.ctx != nullptr )
+              vecUsings = $udl.vecUsings;
+          pfb->m_vecUsings = vecUsings;
+
+          // declare the FB before its members are parsed, so
+          // THIS/SUPER and forward references can bind while
+          // the POU scope is current
+          auto pSym = ost.DeclareScopeOwner(
+              symFunctionBlock, scopePou,
+              strName, pObj, vecUsings );
+          if( pSym.IsEmpty() )
+          {
+              pCtx->LogError( $name.start,
+                  "Error: '%s' already defined",
+                  strName.c_str() );
+              // keep the members out of the enclosing scope
+              ost.PushScope( scopePou, strName );
+          }
+          else
+          {
+              pSym->SetTokens( $TOK_FUNCTION_BLOCK,
+                  $name.stop );
+              pfb->m_pSymbol = pSym;
+          }
+          $pDecl = pObj;
+      }}
       fb_var_decls*
       method_or_property_list*
       opt_fb_body
       TOK_END_FUNCTION_BLOCK
+      {{
+          auto pParser =
+              static_cast< CStParser* >( this );
+          auto pCtx = pParser->GetParseContext();
+          auto& ost = pCtx->m_oSymTab;
+          auto pfb = ( CStFunctionBlockDecl* )$pDecl;
+          if( pfb != nullptr &&
+              pfb->m_pSymbol != nullptr )
+              pfb->m_pSymbol->SetTokens(
+                  $TOK_FUNCTION_BLOCK,
+                  $TOK_END_FUNCTION_BLOCK );
+          ost.PopScope();
+      }}
     ;
 
 opt_fb_body
@@ -1273,12 +1402,14 @@ fb_decl_init
     ;
 
 fb_decl_no_init
-    : fb_name (TOK_COMMA fb_name ) TOK_COLON fb_type_access
+    : fb_name (TOK_COMMA fb_name )* TOK_COLON fb_type_access
     ;
 
-fb_modifier
+fb_modifier returns [ gint32 iMod ]
     : TOK_ABSTRACT
+    { $iMod = CStFunctionBlockDecl::fbmAbstract; }
     | TOK_FINAL
+    { $iMod = CStFunctionBlockDecl::fbmFinal; }
     ;
 
 derived_fb_name
@@ -1349,16 +1480,27 @@ using_directive returns [rpcf::ObjPtr pNode]
       }
       ;
 
-extends_clause
-    :TOK_EXTENDS instance_path
+extends_clause returns [ std::string strBase ]
+    : TOK_EXTENDS ip=instance_path
+    { $strBase = $ip.ctx->getText(); }
     ;
 
-implements_clause
-    :TOK_IMPLEMENTS interface_name_list
+implements_clause returns [ ObjPtr pNames ]
+    : TOK_IMPLEMENTS inl=interface_name_list
+    { $pNames = $inl.pNames; }
     ;
 
-interface_name_list
-    : instance_path (TOK_COMMA instance_path)*
+interface_name_list returns [ ObjPtr pNames ]
+    : first=instance_path
+      ( TOK_COMMA rest+=instance_path )*
+    {{
+        StrVecPtr pvec( true );
+        auto& vec = ( *pvec )();
+        vec.push_back( $first.ctx->getText() );
+        for( auto& elem : $rest )
+            vec.push_back( elem->getText() );
+        $pNames = pvec;
+    }}
     ;
 
 fb_var_decls
@@ -1375,28 +1517,78 @@ fb_io_var_decls
     ;
 
 fb_input_decls
-    : TOK_VAR_INPUT retain? fb_input_decl_list* TOK_END_VAR
+    : TOK_VAR_INPUT rt=retain?
+      ( d+=fb_input_decl semicolons )*
+      TOK_END_VAR
+    {{
+        ObjPtr pList;
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                pList, p->pElemInfo );
+        }
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        bool bRetain = $rt.ctx != nullptr &&
+            ( $rt.tokid == stparser::TOK_RETAIN );
+        bool bNonRetain = $rt.ctx != nullptr &&
+            ( $rt.tokid == stparser::TOK_NON_RETAIN );
+        stc::var_decl::BuildStVarDeclsForCurrentPou(
+            pCtx, pList, CStVarDeclNode::vcInput,
+            false, bRetain, bNonRetain );
+    }}
     ;
 
 fb_input_decl_list
     : fb_input_decl semicolons 
     ;
 
-fb_input_decl
-    : var_decl_init
+fb_input_decl returns [ ObjPtr pElemInfo ]
+    : vdi=var_decl_init
+    {{ $pElemInfo = $vdi.pElemInfo; }}
+    | lvd=loc_var_decl
+    {{ $pElemInfo = $lvd.pElemInfo; }}
 //  | edge_decl
     ;
 
 fb_output_decls
-    : TOK_VAR_OUTPUT retain? fb_output_decl_list* TOK_END_VAR
+    : TOK_VAR_OUTPUT rt=retain?
+      ( d+=fb_output_decl semicolons )*
+      TOK_END_VAR
+    {{
+        ObjPtr pList;
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                pList, p->pElemInfo );
+        }
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        bool bRetain = $rt.ctx != nullptr &&
+            ( $rt.tokid == stparser::TOK_RETAIN );
+        bool bNonRetain = $rt.ctx != nullptr &&
+            ( $rt.tokid == stparser::TOK_NON_RETAIN );
+        stc::var_decl::BuildStVarDeclsForCurrentPou(
+            pCtx, pList, CStVarDeclNode::vcOutput,
+            false, bRetain, bNonRetain );
+    }}
     ;
 
 fb_output_decl_list
     : fb_output_decl semicolons
     ;
 
-fb_output_decl
-    : var_decl_init
+fb_output_decl returns [ ObjPtr pElemInfo ]
+    : vdi=var_decl_init
+    {{ $pElemInfo = $vdi.pElemInfo; }}
+    | lvd=loc_var_decl
+    {{ $pElemInfo = $lvd.pElemInfo; }}
     ;
 
 func_var_decls
@@ -1404,29 +1596,111 @@ func_var_decls
     | var_decls
     ;
 
-external_decls
-    : external_decl (semicolons external_decl)* opt_semicolons
+external_decls returns [ ObjPtr pList ]
+    : e=external_decl (semicolons d+=external_decl)* opt_semicolons
+    {{
+        stc::var_decl::AppendStDecl(
+            $pList, $e.pElemInfo );
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                $pList, p->pElemInfo );
+        }
+    }}
     ;
 
-external_decl
-    : instance_path TOK_COLON external_member_init
-    ;
+external_decl returns [ ObjPtr pElemInfo ]
+    : ( nh=namespace_hierarchy TOK_DOT )?
+        gvn=global_var_name TOK_COLON
+        emi=external_spec
+    {{
+        CParamList oElemInfo;
+        stdstr strName;
+        if( $nh.ctx )
+            strName = $nh.ctx->getText() + ".";
+        strName += $gvn.ctx->getText();
+        StrVecPtr pvecNames( true );
+        ( *pvecNames )().push_back( strName );
+        oElemInfo.Push( pvecNames );
+        oElemInfo.SetIntProp(
+            propStRuleId, RuleExternal_decl );
+        if( !$emi.pTypeInfo.IsEmpty() )
+            oElemInfo.SetObjPtr(
+                propStTypeData, $emi.pTypeInfo );
+        oElemInfo.SetIntPtr(
+            4, ( guint32* )( $nh.ctx != nullptr ?
+                $nh.start : $gvn.start ) );
+        oElemInfo.SetIntPtr(
+            5, ( guint32* )$emi.stop );
+        $pElemInfo = oElemInfo.GetCfg();
+    }};
 
 var_decls
-    : TOK_VAR opt_constant access_spec? opt_var_decls_init TOK_END_VAR
+    : TOK_VAR oc=opt_constant as=access_spec? ovd=opt_var_decls_init TOK_END_VAR
+    {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        bool bConstant =
+            ( $oc.tokid == stparser::TOK_CONSTANT );
+        enumVarAccessType iat = vaPublic;
+        if( $as.ctx )
+            iat = ( enumVarAccessType )
+                $as.iAcc;
+        stc::var_decl::BuildStVarDeclsForCurrentPou(
+            pCtx, $ovd.pList, CStVarDeclNode::vcLocal,
+            bConstant, false, false, iat );
+
+    }}
     ;
 
-var_decl
-    : identifier_list TOK_COLON var_member_init
+var_decl returns [ ObjPtr pElemInfo ]
+    : il=identifier_list TOK_COLON vmi=var_member_init
+    {{
+        CParamList oElemInfo;
+        oElemInfo.Push( $il.pNames );
+        oElemInfo.SetIntProp(
+            propStRuleId, RuleVar_decl );
+        if( !$vmi.pTypeInfo.IsEmpty() )
+            oElemInfo.SetObjPtr(
+                propStTypeData, $vmi.pTypeInfo );
+        oElemInfo.SetIntPtr(
+            4, ( guint32* )$il.start );
+        oElemInfo.SetIntPtr(
+            5, ( guint32* )$vmi.stop );
+        $pElemInfo = oElemInfo.GetCfg();
+    }}
     ;
 
-var_decl_init
-    : {IsSimpleType()}? variable_list TOK_COLON var_decl_init_set
-    | {IsArrayType()}? array_var_decl_init
-    | {IsStructType()}? struct_var_decl_init
-    | {IsFBType()}? fb_decl_init
-    | {IsInterfaceType()}? interface_spec_init
-    | {IsAmbiguousType()}? variable_list TOK_COLON ambiguous_var_decl_init
+var_decl_init returns [ ObjPtr pElemInfo ]
+    : vl=variable_list TOK_COLON vdiss=var_decl_init_simple_set
+    {{
+         CParamList oElemInfo;
+         oElemInfo.Push( $vl.pvecNames );
+         oElemInfo.SetIntProp(
+            propStRuleId, RuleVar_decl_init );
+         oElemInfo.SetObjPtr(
+            propStTypeData, $vdiss.pTypeInfo );
+         oElemInfo.SetIntPtr(
+            4, ( guint32* )$vl.start );
+         oElemInfo.SetIntPtr(
+            5, ( guint32* )$vdiss.stop );
+        $pElemInfo = oElemInfo.GetCfg();
+    }}
+    | avdi=array_var_decl_init
+    {{
+        $pElemInfo = $avdi.pVarInfo;
+    }}
+    | svdi=struct_var_decl_init
+    {{
+        $pElemInfo = $svdi.pVarInfo;
+    }}
+    | fb_decl_init
+    {{ /* unreachable alternative */ }}
+    | interface_spec_init
+    {{ /* unreachable alternative */ }}
     ;
 
 ambiguous_var_decl_init
@@ -1437,8 +1711,16 @@ ambiguous_var_decl_init
     | ambiguous_spec_decl
     ;
 
-identifier_list
-    : identifier (TOK_COMMA identifier)*
+identifier_list returns [ ObjPtr pNames ]
+    : first=identifier (TOK_COMMA rest+=identifier)*
+    {{
+        StrVecPtr pvec( true );
+        auto& vec = ( *pvec )();
+        vec.push_back( $first.ctx->getText() );
+        for( auto& elem : $rest )
+            vec.push_back( elem->getText() );
+        $pNames = pvec;
+    }}
     ;
 
 identifier
@@ -1447,28 +1729,65 @@ identifier
     ;
 
 temp_var_decls
-    : TOK_VAR_TEMP temp_var_decl_list? TOK_END_VAR
+    : TOK_VAR_TEMP
+      ( d+=temp_var_decl semicolons )*
+      TOK_END_VAR
+    {{
+        ObjPtr pList;
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                pList, p->pElemInfo );
+        }
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        stc::var_decl::BuildStVarDeclsForCurrentPou(
+            pCtx, pList, CStVarDeclNode::vcTemp,
+            false, false, false );
+    }}
     ;
 
-temp_var_decl_list
-    : (temp_var_decl semicolons)+
-    ;
-
-temp_var_decl
-    : var_decl
+temp_var_decl returns [ ObjPtr pElemInfo ]
+    : vd=var_decl
+    {{ $pElemInfo = $vd.pElemInfo; }}
     | ref_var_decl
     | interface_var_decl
     ;
 
-loc_var_decl
-    : variable_name locate_at direct_variable TOK_COLON loc_var_init
+loc_var_decl returns [ ObjPtr pElemInfo ]
+    : vn=variable_name la=locate_at TOK_COLON lvi=loc_var_init
+    {{
+        StrVecPtr pvecNames( true );
+        ( *pvecNames )().push_back( $vn.ctx->getText() );
+        CParamList oElemInfo;
+        oElemInfo.Push( pvecNames );
+        oElemInfo.SetIntProp(
+            propStRuleId, RuleLoc_var_decl );
+        oElemInfo.SetObjPtr(
+            propStTypeData, $lvi.pTypeInfo );
+        if( !$la.pAddr.IsEmpty() )
+            oElemInfo.SetObjPtr(
+                propStDirectAddr, $la.pAddr );
+        oElemInfo.SetIntPtr(
+            4, ( guint32* )$vn.start );
+        oElemInfo.SetIntPtr(
+            5, ( guint32* )$lvi.stop );
+        $pElemInfo = oElemInfo.GetCfg();
+    }}
     ;
 
-loc_var_init
-    : simple_spec_init
-    | array_spec_init
-    | struct_spec_init
-    | string_spec_init
+loc_var_init returns [ ObjPtr pTypeInfo ]
+    : s1=simple_spec_init
+    {{ $pTypeInfo = $s1.pTypeInfo; }}
+    | s2=array_spec_init
+    {{ $pTypeInfo = $s2.pTypeInfo; }}
+    | s3=struct_spec_init
+    {{ $pTypeInfo = $s3.pTypeInfo; }}
+    | s4=string_spec_init
+    {{ $pTypeInfo = $s4.pTypeInfo; }}
     ;
 
 ref_var_decl
@@ -1489,27 +1808,73 @@ other_var_decls
     ;
 
 retain_var_decls
-    : TOK_VAR TOK_RETAIN access_spec? 
-    ( var_decls_init_set semicolons )*
+    : TOK_VAR TOK_RETAIN (as=access_spec)?
+    ( d+=var_decls_init_set semicolons )*
     TOK_END_VAR
+    {{
+        ObjPtr pList;
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                pList, p->pElemInfo );
+        }
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        enumVarAccessType iat = vaPublic;
+        if( $as.ctx )
+            iat = ( enumVarAccessType )
+                $as.iAcc;
+        stc::var_decl::BuildStVarDeclsForCurrentPou(
+            pCtx, pList, CStVarDeclNode::vcLocal,
+            false, true, false, iat );
+    }}
     ;
 
 no_retain_var_decls
-    : TOK_VAR TOK_NON_RETAIN access_spec?
-    ( var_decls_init_set semicolons )*
+    : TOK_VAR TOK_NON_RETAIN (as=access_spec)?
+    ( d+=var_decls_init_set semicolons )*
     TOK_END_VAR
+    {{
+        ObjPtr pList;
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                pList, p->pElemInfo );
+        }
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        enumVarAccessType iat = vaPublic;
+        if( $as.ctx )
+            iat = ( enumVarAccessType )
+                $as.iAcc;
+        stc::var_decl::BuildStVarDeclsForCurrentPou(
+            pCtx, pList, CStVarDeclNode::vcLocal,
+            false, false, true, iat );
+    }}
     ;
 
-retain
+retain returns [ gint32 tokid ]
     : TOK_RETAIN
+    { $tokid = stparser::TOK_RETAIN; }
     | TOK_NON_RETAIN
+    { $tokid = stparser::TOK_NON_RETAIN; }
     ;
 
-access_spec
+access_spec returns [ gint32 iAcc ]
     : TOK_PRIVATE
+    { $iAcc = vaPrivate; }
     | TOK_PUBLIC
+    { $iAcc = vaPublic; }
     | TOK_PROTECTED
+    { $iAcc = vaProtected; }
     | TOK_INTERNAL
+    { $iAcc = vaInternal; }
     ;
 
 method_or_property_list
@@ -1547,6 +1912,7 @@ input_decl_list
 
 input_decl
     : var_decl_init
+    | loc_var_decl
     | array_conform_decl
     ;
 
@@ -1739,62 +2105,24 @@ simple_type_decl returns [ ObjPtr pTypeDecl ]
             auto pCtx = pParser->GetParseContext();
             auto& ost = pCtx->m_oSymTab;
 
-            CParamList initInfo(
-                ( IConfigDb* )$si.pTypeInfo );
-
             ObjPtr pNode;
-            ObjPtr pTypeInit;
-            ObjPtr pTypeData;
-            stdstr strType;
-            gint32 iType = -1;
-
-            ret = initInfo.GetIntProp(
-                1, ( guint32& )iType );
-            initInfo.GetStrProp( 0, strType );
-
-            initInfo.GetObjPtr(
-                propStTypeData, pTypeData );
-
-            initInfo.GetObjPtr(
-                propStTypeInit, pTypeInit );
-
+            ret = stc::type_decl::BuildStSimpleTypeNode(
+                $si.pTypeInfo, pNode );
             if( ERROR( ret ) )
             {
-                ret = -EINVAL;
                 pCtx->LogError( $si.start,
                     "Unknown type:'%s'(%d).",
                     $si.ctx->spec->getText().c_str(),
                     ret );
-            }
-            else if( iType == RuleDerived_type_access
-                && pTypeInit.IsEmpty() )
-            {
-                ret = pNode.NewObj(
-                    clsid( CStAmbiguousTypeDeclNode ) );
-            }
-            else 
-            {
-                ret = pNode.NewObj(
-                    clsid( CStSimpleTypeDeclNode ) );
-            }
-
-            if( ERROR( ret ) )
                 break;
+            }
 
             CStTypeDeclNode* ptd = pNode;
-            ptd->m_pTypeInit = pTypeInit;
-            ptd->m_oTypeRef = { strType, nullptr };
-            ptd->m_iTypeId = iType;
-
-            if( !pTypeData.IsEmpty() )
-                ptd->m_pTypeData = pTypeData;
-
-            if( IsDirectType( iType ) )
-                ptd->m_iDirectType = iType;
 
             SymPtr pSym;
             ret = ost.Declare( $st.ctx->getText(),
-                symDataType, pNode, pSym, strType,
+                symDataType, pNode, pSym,
+                ptd->m_oTypeRef.first,
                 ( CStVarDeclNode::enumVarCategory )0 );
             if( ERROR( ret ) )
             {
@@ -1893,20 +2221,109 @@ simple_type_access
     ;
 
 subrange_type_decl returns [ ObjPtr pTypeDecl ]
-    : subrange_type_name TOK_COLON subrange_spec_init
+    : stn=subrange_type_name TOK_COLON si=subrange_spec_init
+    {
+        gint32 ret = 0;
+        do{
+            auto pParser = GET_PARSER();
+            auto pCtx = pParser->GetParseContext();
+            auto& ost = pCtx->m_oSymTab;
+
+            ObjPtr pNode;
+            ret = stc::type_decl::BuildStSubrangeTypeNode(
+                $si.pTypeInfo, pNode );
+            if( ERROR( ret ) )
+            {
+                pCtx->LogError( $si.start,
+                    "Unknown type:'%s'(%d).",
+                    $si.ctx->getText().c_str(), ret );
+                break;
+            }
+
+            CStTypeDeclNode* ptd = pNode;
+
+            SymPtr pSym;
+            ret = ost.Declare( $stn.ctx->getText(),
+                symDataType, pNode, pSym,
+                ptd->m_oTypeRef.first,
+                ( CStVarDeclNode::enumVarCategory )0 );
+            if( ERROR( ret ) )
+            {
+                pCtx->LogError( $stn.start,
+                    "Error: '%s' already defined",
+                    $stn.ctx->getText().c_str() );
+                break;
+            }
+            pSym->SetTokens( $stn.start, $si.stop );
+            pSym->m_pDeclNode = pNode;
+            ptd->m_pSymbol = pSym;
+            $pTypeDecl = pNode;
+
+        }while( 0 );
+    }
     ;
 
-subrange_spec
-    : int_type_name TOK_LPAREN subrange TOK_RPAREN
-    | subrange_type_access
+subrange_spec returns [ ObjPtr pTypeInfo ]
+    : itn=int_type_name TOK_LPAREN sr=subrange TOK_RPAREN
+    {
+        CParamList oParams;
+        oParams.Push( $itn.ctx->getText() );
+        oParams.Push( ( guint32 )$itn.start->getType() );
+        if( !$sr.pSubrange.IsEmpty() )
+            oParams.SetObjPtr(
+                propStTypeData, $sr.pSubrange );
+        oParams.SetIntProp(
+            propStRuleId, RuleSubrange_spec );
+        $pTypeInfo = oParams.GetCfg();
+    }
+    | sta=subrange_type_access
+    {
+        CParamList oParams;
+        oParams.Push( $sta.ctx->getText() );
+        oParams.Push(
+            ( guint32 )RuleDerived_type_access );
+        oParams.SetIntProp(
+            propStRuleId, RuleSubrange_type_access );
+        $pTypeInfo = oParams.GetCfg();
+    }
     ;
 
 subrange_type_access
     : instance_path
     ;
 
-subrange_spec_init
-    : subrange_spec (TOK_ASSIGN TOK_INT)?
+subrange_spec_init returns [ ObjPtr pTypeInfo ]
+    : sp=subrange_spec ( TOK_ASSIGN iv=TOK_INT )?
+    {
+        $pTypeInfo = $sp.pTypeInfo;
+        if( $iv != nullptr )
+        {
+            CParamList oParams(
+                ( IConfigDb* )$pTypeInfo );
+            auto pr = ParseStNumericLiteral(
+                $iv.text.c_str(), stparser::TOK_INT );
+            if( pr.second.IsEmpty() )
+            {
+                auto pParser = GET_PARSER();
+                pParser->GetParseContext()->LogError(
+                    $iv, "Invalid initial value '%s'.",
+                    $iv.text.c_str() );
+            }
+            else
+            {
+                ObjPtr pInit;
+                pInit.NewObj(
+                    clsid( CStConstValueNode ) );
+                CStConstValueNode* pc = pInit;
+                pc->m_oValue = pr;
+                pc->m_oValue = { pr.first,
+                     Variant( pr.second ) };
+                pc->SetTokens( $iv, $iv );
+                oParams.SetObjPtr(
+                    propStTypeInit, pInit );
+            }
+        }
+    }
     ;
 
 subrange_type_name
@@ -1947,53 +2364,35 @@ enum_type_decl returns [ ObjPtr pTypeDecl ]
             auto pCtx = pParser->GetParseContext();
             auto& ost = pCtx->m_oSymTab;
 
-            CParamList initInfo(
-                ( IConfigDb* )$si.pTypeInfo );
-
             ObjPtr pNode;
-            ObjPtr pTypeInit;
-            ObjPtr pTypeData;
-            stdstr strType = $etn.ctx->getText();
-            gint32 iType = RuleEnum_type_decl;
-
-            initInfo.GetObjPtr(
-                propStTypeData, pTypeData );
-
-            initInfo.GetObjPtr(
-                propStTypeInit, pTypeInit );
-
+            ret = stc::type_decl::BuildStEnumTypeNode(
+                $si.pTypeInfo, $etn.ctx->getText().c_str(),
+                pNode );
             if( ERROR( ret ) )
             {
-                ret = -EINVAL;
                 pCtx->LogError( $si.start,
                     "Unknown type:'%s'(%d).",
-                    $si.ctx->getText().c_str(),
-                    ret );
-            }
-            ret = pNode.NewObj(
-                clsid( CStEnumTypeDeclNode ) );
-
-            if( ERROR( ret ) )
+                    $si.ctx->getText().c_str(), ret );
                 break;
+            }
 
             CStTypeDeclNode* ptd = pNode;
-            CStEnumValueRef* pRef = pTypeInit;
+            CStEnumTypeDeclNode* petd = pNode;
 
-            if( !pTypeInit.IsEmpty() )
-                ptd->m_pTypeInit = pTypeInit;
-
-            if( pRef )
-                pRef->m_pDeclNode = pNode;
-
-            ptd->m_oTypeRef = { strType, nullptr };
-            ptd->m_iTypeId = iType;
-
-            if( IsDirectType( iType ) )
-                ptd->m_iDirectType = iType;
+            // the value list is still needed to declare the
+            // individual enum-value symbols
+            ObjPtr pTypeData;
+            {
+                CParamList initInfo(
+                    ( IConfigDb* )$si.pTypeInfo );
+                initInfo.GetObjPtr(
+                    propStTypeData, pTypeData );
+            }
 
             SymPtr pSym;
-            ret = ost.Declare( strType,
-                symDataType, pNode, pSym, strType,
+            ret = ost.Declare( $etn.ctx->getText(),
+                symDataType, pNode, pSym,
+                ptd->m_oTypeRef.first,
                 ( CStVarDeclNode::enumVarCategory )0 );
             if( ERROR( ret ) )
                 break;
@@ -2019,17 +2418,23 @@ enum_type_decl returns [ ObjPtr pTypeDecl ]
                     continue;
                 SymPtr pValSym;
                 ret = ost.Declare( strName,
-                    symEnumValue, pNode, pValSym, strType,
+                    symEnumValue, pNode, pValSym,
+                    ptd->m_oTypeRef.first,
                     ( CStVarDeclNode::enumVarCategory )0 );
                 if( ERROR( ret ) )
                     break;
-                pSym->m_pDeclNode = pNode;
+
+                // record the value for reference resolution
+                petd->m_vecValNames.push_back( strName );
+                petd->m_vecValSyms.push_back( pValSym );
+
+                pValSym->m_pDeclNode = pNode;
                 antlr4::Token *pStart = nullptr;
                 antlr4::Token *pStop = nullptr;
                 oCfg.GetIntPtr( 1, ( guint32*& )pStart );
                 oCfg.GetIntPtr( 2, ( guint32*& )pStop );
                 if( pStart && pStop )
-                    pSym->SetTokens( pStart, pStop );
+                    pValSym->SetTokens( pStart, pStop );
             }
 
         }while( 0 );
@@ -2092,7 +2497,104 @@ namedval_type_name
     ;
 
 namedval_type_decl returns [ ObjPtr pTypeDecl ]
-    : namedval_type_name TOK_COLON namedval_type namedval_spec_init
+    : ntn=namedval_type_name TOK_COLON nvt=namedval_type si=namedval_spec_init
+    {
+        gint32 ret = 0;
+        do{
+            auto pParser = GET_PARSER();
+            auto pCtx = pParser->GetParseContext();
+            auto& ost = pCtx->m_oSymTab;
+
+            ObjPtr pNode;
+            ret = stc::type_decl::BuildStNamedvalTypeNode(
+                $si.pTypeInfo, $ntn.ctx->getText().c_str(),
+                pNode );
+            if( ERROR( ret ) )
+            {
+                pCtx->LogError( $si.start,
+                    "Unknown type:'%s'(%d).",
+                    $si.ctx->getText().c_str(), ret );
+                break;
+            }
+
+            CStNamedvalTypeDeclNode* pntd = pNode;
+            CStTypeDeclNode* ptd = pNode;
+            stdstr strBaseType = $nvt.ctx->getText();
+
+            // the value list is still needed to declare the
+            // individual named-value symbols
+            ObjPtr pTypeData;
+            {
+                CParamList initInfo(
+                    ( IConfigDb* )$si.pTypeInfo );
+                initInfo.GetObjPtr(
+                    propStTypeData, pTypeData );
+            }
+
+            SymPtr pSym;
+            ret = ost.Declare( $ntn.ctx->getText(),
+                symDataType, pNode, pSym, strBaseType,
+                ( CStVarDeclNode::enumVarCategory )0 );
+            if( ERROR( ret ) )
+            {
+                pCtx->LogError( $ntn.start,
+                    "Error: '%s' already defined",
+                    $ntn.ctx->getText().c_str() );
+                break;
+            }
+            pSym->SetTokens( $ntn.start, $si.stop );
+            pSym->m_pDeclNode = pNode;
+            ptd->m_pSymbol = pSym;
+
+            $pTypeDecl = pNode;
+
+            // declare the symbols for each named value
+            if( pTypeData.IsEmpty() )
+                break;
+            ObjVecPtr pvecValues = pTypeData;
+            if( pvecValues.IsEmpty() )
+                break;
+
+            for( auto pVal : ( *pvecValues )() )
+            {
+                CCfgOpener oCfg( ( IConfigDb* )pVal );
+                stdstr strName;
+                oCfg.GetStrProp( 0, strName );
+                if( strName.empty() )
+                    continue;
+
+                ObjPtr pInitExpr;
+                oCfg.GetObjPtr( 3, pInitExpr );
+
+                SymPtr pValSym;
+                ret = ost.Declare( strName,
+                    symNamedValue, pNode, pValSym,
+                    ptd->m_oTypeRef.first,
+                    ( CStVarDeclNode::enumVarCategory )0 );
+                if( ERROR( ret ) )
+                {
+                    pCtx->LogError( $ntn.start,
+                        "Error: value '%s' already defined",
+                        strName.c_str() );
+                    continue;
+                }
+
+                // record the value for reference resolution
+                pntd->m_vecValNames.push_back( strName );
+                pntd->m_vecValInit.push_back( pInitExpr );
+                pntd->m_vecValSyms.push_back( pValSym );
+
+                antlr4::Token* pStart = nullptr;
+                antlr4::Token* pStop = nullptr;
+                oCfg.GetIntPtr( 1, ( guint32*& )pStart );
+                oCfg.GetIntPtr( 2, ( guint32*& )pStop );
+                if( pStart && pStop )
+                    pValSym->SetTokens( pStart, pStop );
+                pValSym->m_pDeclNode = pNode;
+            }
+
+        }while( 0 );
+    }
     ;
 
 namedval_type
@@ -2100,16 +2602,41 @@ namedval_type
     | multibits_type_name
     ;
 
-namedval_spec_init
-    : TOK_LPAREN namedval_spec_list TOK_RPAREN ( TOK_ASSIGN const_expr )?
+namedval_spec_init returns [ ObjPtr pTypeInfo ]
+    : TOK_LPAREN sl=namedval_spec_list TOK_RPAREN ( TOK_ASSIGN init=const_expr )?
+    {
+        CCfgOpener oCfg;
+        if( !$sl.pValues.IsEmpty() )
+            oCfg.SetObjPtr( propStTypeData, $sl.pValues );
+        if( $init.ctx )
+            oCfg.SetObjPtr( propStTypeInit, $init.pExpr );
+        $pTypeInfo = oCfg.GetCfg();
+    }
     ;
 
-namedval_spec_list
-    : namedval_spec ( TOK_COMMA namedval_spec )*
+namedval_spec_list returns [ ObjVecPtr pValues ]
+    : v+=namedval_spec ( TOK_COMMA v+=namedval_spec )*
+    {
+        $pValues.NewObj();
+        for( auto& pe : $v )
+        {
+            if( pe != nullptr && !pe->pValue.IsEmpty() )
+                ( *$pValues )().push_back( pe->pValue );
+        }
+    }
     ;
 
-namedval_spec
-    : identifier TOK_ASSIGN const_expr
+namedval_spec returns [ ObjPtr pValue ]
+    : idn=identifier TOK_ASSIGN ce=const_expr
+    {
+        CCfgOpener oCfg;
+        // 0: name, 1/2: source tokens, 3: initial value expression
+        oCfg.SetStrProp( 0, $idn.ctx->getText() );
+        oCfg.SetIntPtr( 1, ( guint32* )$idn.start );
+        oCfg.SetIntPtr( 2, ( guint32* )$idn.stop );
+        oCfg.SetObjPtr( 3, $ce.pExpr );
+        $pValue = oCfg.GetCfg();
+    }
     ;
 
 namedval_value returns [ ObjPtr pNode ]
@@ -2142,61 +2669,23 @@ array_type_decl returns [ ObjPtr pTypeDecl ]
             auto pCtx = pParser->GetParseContext();
             auto& ost = pCtx->m_oSymTab;
 
-            CParamList initInfo(
-                ( IConfigDb* )$asi.pTypeInfo );
-
             ObjPtr pNode;
-            ObjPtr pTypeInit;
-            ObjPtr pTypeData;
-            stdstr strType;
-            gint32 iType = -1;
-
-            ret = initInfo.GetIntProp(
-                1, ( guint32& )iType );
-            initInfo.GetStrProp( 0, strType );
-            initInfo.GetObjPtr(
-                propStTypeInit, pTypeInit );
-
-            initInfo.GetObjPtr(
-                propStTypeData, pTypeData );
-
+            ret = stc::type_decl::BuildStArrayTypeNode(
+                $asi.pTypeInfo, pNode );
             if( ERROR( ret ) )
             {
-                ret = -EINVAL;
                 pCtx->LogError( $asi.start,
                     "Unknown type:'%s'(%d).",
-                    $asi.ctx->spec->getText().c_str(),
-                    ret );
-            }
-            else if( iType == RuleDerived_type_access
-                && pTypeInit.IsEmpty() )
-            {
-                ret = pNode.NewObj(
-                    clsid( CStAmbiguousTypeDeclNode ) );
-            }
-            else
-            {
-                ret = pNode.NewObj(
-                    clsid( CStArrayTypeDeclNode ) );
-            }
-
-            if( ERROR( ret ) )
+                    $asi.ctx->spec->getText().c_str(), ret );
                 break;
+            }
 
             CStTypeDeclNode* ptd = pNode;
-            ptd->m_pTypeInit = pTypeInit;
-            ptd->m_oTypeRef = { strType, nullptr };
-            ptd->m_iTypeId = iType;
-
-            if( !pTypeData.IsEmpty() )
-                ptd->m_pTypeData = pTypeData;
-
-            if( IsDirectType( iType ) )
-                ptd->m_iDirectType = iType;
 
             SymPtr pSym;
             ret = ost.Declare( $atn.text,
-                symDataType, pNode, pSym, strType,
+                symDataType, pNode, pSym,
+                ptd->m_oTypeRef.first,
                 ( CStVarDeclNode::enumVarCategory )0 );
             if( ERROR( ret ) )
                 break;
@@ -2214,11 +2703,14 @@ array_spec_init returns [ ObjPtr pTypeInfo ]
         $pTypeInfo = $spec.pTypeInfo;
         CParamList oParams(
             ( IConfigDb* )$pTypeInfo );
-        // The array initializer is not built yet, keep the
-        // slot consistently as simple_spec_init does.
+        // The array initializer is not built yet, keep
+        // the slot consistently as simple_spec_init
+        // does.
         if( $ai.ctx )
+        {
             oParams.SetObjPtr(
                 propStTypeInit, $ai.pTypeInit );
+        }
     }
     ;
 
@@ -2227,8 +2719,14 @@ array_spec returns [ ObjPtr pTypeInfo ]
       TOK_OF dta=data_type_access
     {
         CParamList oParams;
-        oParams.Push( $dta.typePair.first );
-        oParams.Push( $dta.typePair.second );
+        CParamList oDtaInfo(
+            ( IConfigDb* )$dta.pDtaInfo );
+        
+        oParams.Push( "ARRAY" );
+        oParams.Push( stparser::TOK_ARRAY );
+        oParams.SetObjPtr( 
+            propStElemTypeInfo, $dta.pDtaInfo );
+
         if( !$rl.pRangeList.IsEmpty() )
             oParams.SetObjPtr(
                 propStTypeData, $rl.pRangeList );
@@ -2252,8 +2750,21 @@ array_type_access
     : instance_path
     ;
 
-array_var_decl_init
-    : variable_list TOK_COLON array_spec_init
+array_var_decl_init returns [ ObjPtr pVarInfo ]
+    : vl=variable_list TOK_COLON asi=array_spec_init
+    {{
+         CParamList oElemInfo;
+         oElemInfo.Push( $vl.pvecNames );
+         oElemInfo.SetIntProp(
+            propStRuleId, RuleArray_var_decl_init );
+         oElemInfo.SetObjPtr(
+            propStTypeData, $asi.pTypeInfo );
+         oElemInfo.SetIntPtr(
+            4, ( guint32* )$vl.start );
+         oElemInfo.SetIntPtr(
+            5, ( guint32* )$asi.stop );
+        $pVarInfo = oElemInfo.GetCfg();
+    }}
     ;
 
 range_list returns [ ObjPtr pRangeList ]
@@ -2284,24 +2795,71 @@ range_list returns [ ObjPtr pRangeList ]
     ;
 
 array_init returns [ ObjPtr pTypeInit ]
-    : TOK_LBRACKET array_elem_init_list TOK_RBRACKET
+    : TOK_LBRACKET al=array_elem_init_list TOK_RBRACKET
+    {  $pTypeInit = $al.pElemList; }
     ;
 
-array_elem_init_list
-    : array_elem_init (TOK_COMMA array_elem_init)*
+array_elem_init_list returns [ ObjPtr pElemList ]
+    : e+=array_elem_init ( TOK_COMMA e+=array_elem_init )*
+    {{
+        ObjPtr pNode;
+        pNode.NewObj( clsid( CStArrayInitNode ) );
+        CStArrayInitNode* pai = pNode;
+        for( auto* pe : $e )
+        {
+            if( pe != nullptr && !pe->pElemInit.IsEmpty() )
+                pai->m_vecValues.push_back( pe->pElemInit );
+        }
+        $pElemList = pNode;
+    }}
     ;
 
-array_elem_init
-    : array_elem_init_value
-    | TOK_INT TOK_LPAREN array_elem_init_list TOK_RPAREN
+array_elem_init returns [ ObjPtr pElemInit ]
+    : v=array_elem_init_value
+    {  $pElemInit = $v.pElemInit; }
+    | cnt=TOK_INT TOK_LPAREN al=array_elem_init_list TOK_RPAREN
+    {{
+        auto pParser = static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+
+        guint64 qwCount = 0;
+        bool bValid = false;
+        auto pr = ParseStNumericLiteral(
+            $cnt.text.c_str(), stparser::TOK_INT );
+        if( !pr.second.IsEmpty() )
+        {
+            CCfgOpener oCfg( ( IConfigDb* )pr.second );
+            oCfg.GetQwordProp( propStNumValue, qwCount );
+            bValid = ( qwCount <= 0x7fffffffULL );
+        }
+
+        if( !bValid )
+        {
+            pCtx->LogError( $cnt,
+                "Invalid repeat count '%s'.",
+                $cnt.text.c_str() );
+        }
+        else
+        {
+            ObjPtr pNode;
+            pNode.NewObj( clsid( CStArrayRepeatNode ) );
+            CStArrayRepeatNode* prst = pNode;
+            prst->m_iCount = ( gint32 )qwCount;
+            prst->m_pElement = $al.pElemList;
+            $pElemInit = pNode;
+        }
+    }}
     ;
 
-array_elem_init_value
-    : const_expr 
+array_elem_init_value returns [ ObjPtr pElemInit ]
+    : ce=const_expr
+    {  $pElemInit = $ce.pExpr; }
     // SPEC Bug: enum_value is already covered by const_expr
     // | enum_value
-    | struct_init
-    | array_init
+    | si=struct_init
+    { $pElemInit = $si.pTypeInit; }
+    | ai=array_init
+    {  $pElemInit = $ai.pTypeInit; }
     ;
 
 struct_type_decl
@@ -2309,28 +2867,122 @@ struct_type_decl
     ;
 
 struct_type_decl_init returns [ ObjPtr pTypeDecl ]
-    : struct_type_name TOK_COLON struct_spec
+    : stn=struct_type_name TOK_COLON sd=struct_spec
+    {
+        gint32 ret = 0;
+        do{
+            auto pParser =
+                static_cast< CStParser* >( this );
+            auto pCtx = pParser->GetParseContext();
+            auto& ost = pCtx->m_oSymTab;
+
+            ObjPtr pNode;
+            ret = stc::type_decl::BuildStStructTypeNode(
+                $sd.pTypeInfo, pNode, pCtx );
+            if( ERROR( ret ) )
+            {
+                pCtx->LogError( $sd.start,
+                    "Unknown type:'%s'(%d).",
+                    $sd.ctx->getText().c_str(), ret );
+                break;
+            }
+
+            CStTypeDeclNode* ptd = pNode;
+
+            SymPtr pSym;
+            ret = ost.Declare( $stn.text,
+                symDataType, pNode, pSym,
+                ptd->m_oTypeRef.first,
+                ( CStVarDeclNode::enumVarCategory )0 );
+            if( ERROR( ret ) )
+                break;
+            pSym->SetTokens( $stn.start, $sd.stop );
+            ptd->m_pSymbol = pSym;
+            $pTypeDecl = pNode;
+
+        }while( 0 );
+    }
     ;
 
-struct_spec_init
-    : struct_type_access (TOK_ASSIGN struct_init)?
+struct_spec_init returns [ ObjPtr pTypeInfo ]
+    : sta=struct_type_access (TOK_ASSIGN si=struct_init)?
+    {{
+        stdstr strType = $sta.ctx->getText();
+        gint32 iType = RuleDerived_type_access;
+        CParamList oParams;
+        oParams.Push( strType );
+        oParams.Push( ( guint32 )iType );
+        if( $si.ctx )
+        {
+            oParams.SetObjPtr(
+                propStTypeInit, $si.ctx->pTypeInit );
+        }
+        $pTypeInfo = oParams.GetCfg();
+    }}
     ;
 
-struct_init
-    : TOK_LPAREN struct_elem_init_list TOK_RPAREN
+struct_init returns [ ObjPtr pTypeInit ]
+    : TOK_LPAREN se=struct_elem_init_list TOK_RPAREN
+    {
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStStructInitNode ) );
+        auto* psin = ( CStStructInitNode* )pObj;
+        ObjVecPtr pvec( $se.pElemList );
+        if( !pvec.IsEmpty() )
+        {
+            for( auto& pElem : ( *pvec )() )
+            {
+                CParamList oElem( ( IConfigDb* )pElem );
+                stdstr strName;
+                ObjPtr pVal;
+                oElem.GetStrProp( 0, strName );
+                oElem.GetObjPtr( propStTypeInit, pVal );
+                psin->m_vecElemInits.push_back(
+                    { strName, pVal } );
+            }
+        }
+        $pTypeInit = pObj;
+    }
     ;
 
-struct_elem_init_list
-    : struct_elem_init (TOK_COMMA struct_elem_init)*
-    ;
-struct_elem_init_value
-    : array_elem_init_value
-    | ref_value
+struct_elem_init_list returns [ ObjPtr pElemList ]
+    : first=struct_elem_init
+      (TOK_COMMA rest+=struct_elem_init)*
+    {
+        ObjVecPtr pvec( true );
+        auto& vec = ( *pvec )();
+        if( !$first.pElemInit.IsEmpty() )
+            vec.push_back( $first.pElemInit );
+        for( auto& elem : $rest )
+        {
+            if( elem == nullptr ||
+                elem->pElemInit.IsEmpty() )
+                continue;
+            vec.push_back( elem->pElemInit );
+        }
+        if( vec.empty() )
+            $pElemList.Clear();
+        else
+            $pElemList = pvec;
+    }
     ;
 
-struct_elem_init
-    : struct_elem_name TOK_ASSIGN struct_elem_init_value
-    | struct_elem_name TOK_ASSIGN ref_value
+struct_elem_init returns [ ObjPtr pElemInit ]
+    : sen=struct_elem_name TOK_ASSIGN seiv=struct_elem_init_value
+    {
+        CParamList oElem;
+        oElem.Push( $sen.ctx->getText() );
+        oElem.SetObjPtr(
+            propStTypeInit, $seiv.pElemInit );
+        $pElemInit = oElem.GetCfg();
+    }
+    ;
+
+struct_elem_init_value returns [ ObjPtr pElemInit ]
+    : ae=array_elem_init_value
+    { $pElemInit = $ae.pElemInit; }
+    | rv=ref_value
+    { $pElemInit = $rv.pExpr; }
     ;
 
 string_type_decl returns [ ObjPtr pTypeDecl ]
@@ -2343,52 +2995,23 @@ string_type_decl returns [ ObjPtr pTypeDecl ]
             auto pCtx = pParser->GetParseContext();
             auto& ost = pCtx->m_oSymTab;
 
-            CParamList initInfo(
-                ( IConfigDb* )$si.pTypeInfo );
-
             ObjPtr pNode;
-            ObjPtr pTypeData;
-            stdstr strType;
-            gint32 iType = -1;
-
-            initInfo.GetIntProp(
-                1, ( guint32& )iType );
-            initInfo.GetStrProp( 0, strType );
-            initInfo.GetObjPtr(
-                propStTypeData, pTypeData );
-
-            if( IsElementaryType( iType ) )
+            ret = stc::type_decl::BuildStStringTypeNode(
+                $si.pTypeInfo, pNode );
+            if( ERROR( ret ) )
             {
-                ret = pNode.NewObj(
-                    clsid( CStStringTypeDeclNode ) );
-            }
-            else
-            {
-                ret = -EINVAL;
                 pCtx->LogError( $si.start,
                     "Unknown type:'%s'(%d).",
-                    $si.ctx->getText().c_str(),
-                    ret );
-            }
-            if( ERROR( ret ) )
+                    $si.ctx->getText().c_str(), ret );
                 break;
+            }
+
             CStTypeDeclNode* ptd = pNode;
-            CParamList oTypeInit;
-            ret = oTypeInit.CopyProp(
-                propStTypeInit, $si.pTypeInfo );
-            if( SUCCEEDED( ret ) )
-                ptd->m_pTypeInit = oTypeInit.GetCfg();
-            ptd->m_oTypeRef = { strType, nullptr };
-            ptd->m_iTypeId = iType;
-
-            if( !pTypeData.IsEmpty() )
-                ptd->m_pTypeData = pTypeData;
-
-            ptd->m_iDirectType = iType;
 
             SymPtr pSym;
             ret = ost.Declare( $stn.ctx->getText(),
-                symDataType, pNode, pSym, strType,
+                symDataType, pNode, pSym,
+                ptd->m_oTypeRef.first,
                 ( CStVarDeclNode::enumVarCategory )0 );
             if( ERROR( ret ) )
                 break;
@@ -2435,73 +3058,23 @@ ref_type_decl returns [ ObjPtr pTypeDecl ]
             auto pCtx = pParser->GetParseContext();
             auto& ost = pCtx->m_oSymTab;
 
-            CParamList initInfo(
-                ( IConfigDb* )$rsi.pTypeInfo );
-
             ObjPtr pNode;
-            ObjPtr pTypeInit;
-            ObjPtr pTypeData;
-            stdstr strType;
-            gint32 iType = -1;
-
-            ret = initInfo.GetIntProp(
-                1, ( guint32& )iType );
-            initInfo.GetStrProp( 0, strType );
-            initInfo.GetObjPtr(
-                propStTypeInit , pTypeInit );
-
-            initInfo.GetObjPtr(
-                propStTypeData, pTypeData );
-
+            ret = stc::type_decl::BuildStRefTypeNode(
+                $rsi.pTypeInfo, pNode );
             if( ERROR( ret ) )
             {
-                ret = -EINVAL;
                 pCtx->LogError( $rsi.start,
                     "Unknown type:'%s'(%d).",
-                    $rsi.ctx->rs->getText().c_str(),
-                    ret );
-            }
-            else if( iType == RuleDerived_type_access
-                && pTypeInit.IsEmpty() )
-            {
-                ret = pNode.NewObj(
-                    clsid( CStAmbiguousTypeDeclNode ) );
-            }
-            else 
-            {
-                ret = pNode.NewObj(
-                    clsid( CStRefTypeDeclNode ) );
-            }
-
-            if( ERROR( ret ) )
+                    $rsi.ctx->rs->getText().c_str(), ret );
                 break;
-
-            CStRefTypeDeclNode* ptd = pNode;
-            if( !pTypeInit.IsEmpty() )
-                ptd->m_pTypeInit = pTypeInit;
-
-            ptd->m_oTypeRef = { strType, nullptr };
-            ptd->m_iTypeId = TOK_REF_TO;
-
-            if( !pTypeData.IsEmpty() )
-                ptd->m_pTypeData = pTypeData;
-
-            if( IsDirectType( iType ) )
-                ptd->m_iDirectType = iType;
-
-            if( !pTypeData.IsEmpty() )
-            {
-                CParamList oTypeData( pTypeData );
-                gint32 iRank = 0;
-                ret = oTypeData.GetIntProp(
-                    propStRefRank, ( guint32& )iRank );
-                if( SUCCEEDED( ret ) )
-                    ptd->m_iRefRank = iRank;
             }
+
+            CStTypeDeclNode* ptd = pNode;
 
             SymPtr pSym;
             ret = ost.Declare( $rtn.text,
-                symDataType, pNode, pSym, strType,
+                symDataType, pNode, pSym,
+                ptd->m_oTypeRef.first,
                 ( CStVarDeclNode::enumVarCategory )0 );
             if( ERROR( ret ) )
                 break;
@@ -2521,7 +3094,7 @@ ref_spec_init returns [ ObjPtr pTypeInfo ]
         if( $v.ctx )
         {
             CParamList oTypeInit;
-            oTypeInit.Push( $v.ctx->getText() );
+            oTypeInit.Push( $v.pExpr );
             oParams.SetObjPtr(
                 propStTypeInit, oTypeInit.GetCfg() );
         }
@@ -2533,13 +3106,28 @@ ref_spec returns [ ObjPtr pTypeInfo ]
     : (tok+=TOK_REF_TO)+ dta=data_type_access
     {
         CParamList oParams;
-        oParams.Push( $dta.typePair.first );
-        oParams.Push( $dta.typePair.second );
-        CParamList oTypeData;
-        oTypeData.SetIntProp(
-            propStRefRank, $tok.size() );
+        oParams.CopyParams(
+            ( IConfigDb* )$dta.pDtaInfo );
+        CParamList oDtaInfo( $dta.pDtaInfo );
+        ObjPtr pTypeData;
+        gint32 ret = oDtaInfo.GetObjPtr(
+            propStTypeData, pTypeData );
+        if( SUCCEEDED( ret ) )
+        {
+            CCfgOpener oCfg(
+                ( IConfigDb*)pTypeData );
+            oCfg.SetIntProp(
+                propStRefRank, $tok.size() );
+        }
+        else
+        {
+            CParamList oCfg;
+            oCfg.SetIntProp(
+                propStRefRank, $tok.size() );
+            pTypeData = oCfg.GetCfg();
+        }
         oParams.SetObjPtr(
-            propStTypeData, oTypeData.GetCfg() );
+            propStTypeData, pTypeData );
         $pTypeInfo = oParams.GetCfg();
     }
     ;
@@ -2548,37 +3136,100 @@ ref_type_access:
     instance_path
     ;
 
-ref_value returns [ stdstr strVal ]
+ref_value returns [ ObjPtr pExpr ]
     : ref_addr
-    { $strVal = $ref_addr.strVal; }
+    { $pExpr = $ref_addr.pExpr; }
     | TOK_NULL
-    { $strVal = "NULL"; }
+    { 
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStConstValueNode ) );
+        auto psv = ( CStConstValueNode* )pObj;
+        psv->m_oValue = { RuleRef_value,
+            Variant( ( intptr_t* ) nullptr ) };
+        $pExpr = pObj;
+    }
     ;
 
-ref_addr returns [ stdstr strVal ]
+ref_addr returns [ ObjPtr pExpr ]
     : TOK_REF TOK_LPAREN
     ( sv=symbolic_variable | fb=fb_instance_name | cls=class_instance_name )
-    {
+    {{
+        ObjPtr pNode;
+        antlr4::Token* pStart = nullptr;
+        antlr4::Token* pStop = nullptr;
+
         if( $sv.ctx )
-            $strVal = $sv.ctx->getText();
-        else if( $fb.ctx )
-            $strVal = $fb.ctx->getText();
-        else if( $cls.ctx )
-            $strVal = $cls.ctx->getText();
-    }
+        {
+            pNode = $sv.pExpr;
+            pStart = $sv.start;
+            pStop = $sv.stop;
+        }
+        else
+        {
+            std::string strName;
+            if( $fb.ctx )
+            {
+                strName = $fb.ctx->getText();
+                pStart = $fb.start;
+                pStop = $fb.stop;
+            }
+            else if( $cls.ctx )
+            {
+                strName = $cls.ctx->getText();
+                pStart = $cls.start;
+                pStop = $cls.stop;
+            }
+
+            // trailing carets denote the reference rank
+            gint32 iRank = 0;
+            size_t dwPos = strName.find( '^' );
+            if( dwPos != std::string::npos )
+            {
+                iRank = ( gint32 )( strName.size() - dwPos );
+                strName = strName.substr( 0, dwPos );
+            }
+
+            if( !strName.empty() )
+            {
+                pNode.NewObj( clsid( CStSymbolicVariableRef ) );
+                auto psv = ( CStSymbolicVariableRef* )pNode;
+                psv->m_strVarName = strName;
+                psv->m_iRefRank = iRank;
+            }
+        }
+
+        auto psv = ( CStSymbolicVariableRef* )pNode;
+        if( psv != nullptr )
+        {
+            psv->m_bRef = true;
+            if( pStart && pStop )
+                psv->SetTokens( pStart, pStop );
+        }
+        $pExpr = pNode;
+    }}
     TOK_RPAREN
     ;
 
-ref_deref
+ref_deref returns [ ObjPtr pExpr ]
     : ref_name caret_list
+    {
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStSymbolicVariableRef ) );
+        auto psv = ( CStSymbolicVariableRef* )pObj;
+        psv->m_bRef = true;
+        psv->m_iRefRank = $caret_list.iCount;
+        psv->m_strVarName = $ref_name.ctx->getText();
+        $pExpr = pObj;
+    }
     ;
 
 ref_name
     : identifier
     ;
 
-caret_list
-    : TOK_CARET (TOK_CARET)*
+caret_list returns [ int iCount ]
+    : TOK_CARET (tc+=TOK_CARET)*
+    { $iCount = $tc.size() + 1; }
     ;
 
 ambiguous_type_decl returns [ ObjPtr pTypeDecl ]
@@ -2668,15 +3319,32 @@ property_prototype
 // Data Type Access
 // ============================================================
 
-data_type_access returns [ std::pair< stdstr, int > typePair ]
+data_type_access returns [ ObjPtr pDtaInfo ]
     : etn=elem_type_name
-    { $typePair = {$etn.start->getText(), $etn.start->getType()};}
+    {{
+        CParamList oParams;
+        oParams.Push($etn.start->getText());
+        oParams.Push(( guint32 )
+            $etn.start->getType());
+        if( !$etn.pTypeInfo.IsEmpty() )
+        {
+            oParams.SetObjPtr(
+                propStTypeData, $etn.pTypeInfo );
+        }
+        $pDtaInfo = oParams.GetCfg();
+    }}
     | dta=derived_type_access
-    { $typePair = {$dta.ctx->getText(), RuleDerived_type_access};}
+    {{
+        CParamList oParams;
+        oParams.Push($dta.ctx->getText());
+        oParams.Push(( guint32)
+            RuleDerived_type_access );
+        $pDtaInfo = oParams.GetCfg();
+    }}
     ;
 
 derived_type_access
-/*    : single_elem_type_access
+    : single_elem_type_access
     | array_type_access
     | struct_type_access
     | string_type_access
@@ -2684,8 +3352,6 @@ derived_type_access
     | class_type_access
     | ref_type_access
     | interface_type_access
-*/
-    :instance_path
     ;
 
 single_elem_type_access
@@ -2760,21 +3426,67 @@ initial_value
 // Additional Rules
 // ============================================================
 
-variable_list
-    : variable_name (TOK_COMMA variable_name)*
+variable_list returns [ ObjPtr pvecNames ]
+    : vn=variable_name (TOK_COMMA rest+=variable_name)*
+    {
+        StrVecPtr pvecNames( true );
+        auto& vecNames = ( *pvecNames )();
+        vecNames.push_back( $vn.ctx->getText() );
+        for( auto& elem : $rest )
+            vecNames.push_back( elem->getText() );
+        $pvecNames = pvecNames;
+    }
     ;
 
 struct_type_access
     : instance_path
     ;
 
-locate_at
-    : TOK_AT direct_variable
+locate_at returns [ ObjPtr pAddr ]
+    : TOK_AT dv=direct_variable
+    { $pAddr = $dv.pAddr; }
     ;
 
-direct_variable
-    : TOK_ABS_ADDR_PERIPHERAL
-    | TOK_RPCF_ADDR
+direct_variable returns [ ObjPtr pAddr ]
+    : t1=TOK_ABS_ADDR_PERIPHERAL
+    {{
+        auto pParser = static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        ObjPtr pParsed = stc::ParsePeriAddr( pCtx, $t1 );
+        if( !pParsed.IsEmpty() )
+        {
+            ObjPtr pNode;
+            pNode.NewObj( clsid( CStDirectAddressNode ) );
+            CStDirectAddressNode* pda = pNode;
+            pda->m_strAddress = $t1.text;
+            pda->m_eAddrType =
+                CStDirectAddressNode::datPeripheral;
+            pda->m_pParsed = pParsed;
+            if( !pda->m_strAddress.empty() &&
+                pda->m_strAddress.back() == '*' )
+                pda->m_bPartialAddr = true;
+            pda->SetTokens( $t1, $t1 );
+            $pAddr = pNode;
+        }
+    }}
+    | t2=TOK_RPCF_ADDR
+    {{
+        auto pParser = static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        ObjPtr pParsed = stc::ParseRpcfAddr( pCtx, $t2 );
+        if( !pParsed.IsEmpty() )
+        {
+            ObjPtr pNode;
+            pNode.NewObj( clsid( CStDirectAddressNode ) );
+            CStDirectAddressNode* pda = pNode;
+            pda->m_strAddress = $t2.text;
+            pda->m_eAddrType =
+                CStDirectAddressNode::datRpcf;
+            pda->m_pParsed = pParsed;
+            pda->SetTokens( $t2, $t2 );
+            $pAddr = pNode;
+        }
+    }}
     ;
 
 fb_type_access
@@ -2782,27 +3494,87 @@ fb_type_access
 //  | (instance_path '.')? ( std_fb_name | derived_fb_name )
     ;
 
-loc_var_spec_init
-    : simple_spec_init
-    | array_spec_init
-    | struct_spec_init
-    | string_spec_init
+loc_var_spec_init returns [ ObjPtr pTypeInfo ]
+    : s1=simple_spec_init
+    {{ $pTypeInfo = $s1.pTypeInfo; }}
+    | s2=array_spec_init
+    {{ $pTypeInfo = $s2.pTypeInfo; }}
+    | s3=struct_spec_init
+    {{ $pTypeInfo = $s3.pTypeInfo; }}
+    | s4=string_spec_init
+    {{ $pTypeInfo = $s4.pTypeInfo; }}
     ;
 
-opt_constant
+opt_constant returns [ gint32 tokid ]
     : /* empty */
+    { $tokid = 0; }
     | TOK_CONSTANT
+    { $tokid = stparser::TOK_CONSTANT; }
     ;
 
-loc_partly_var
-    : identifier TOK_AT TOK_PART_ADDR TOK_COLON var_spec semicolons
+loc_partly_var returns [ ObjPtr pElemInfo ]
+    // IEC spec bug: the enclosing var_decls_init_set list supplies the
+    // trailing ';' via its own 'semicolons'
+    : id=identifier TOK_AT pa=TOK_PART_ADDR TOK_COLON vs=var_spec
+    {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+
+        StrVecPtr pvecNames( true );
+        ( *pvecNames )().push_back(
+            $id.ctx->getText() );
+
+        ObjPtr pAddrNode;
+        ObjPtr pParsed =
+            stc::ParsePeriAddr( pCtx, $pa );
+        if( !pParsed.IsEmpty() )
+        {
+            pAddrNode.NewObj(
+                clsid( CStDirectAddressNode ) );
+            auto pda = ( CStDirectAddressNode* )pAddrNode;
+            pda->m_strAddress = $pa.text;
+            pda->m_eAddrType =
+                CStDirectAddressNode::datPeripheral;
+            pda->m_pParsed = pParsed;
+            pda->m_bPartialAddr = true;
+            pda->SetTokens( $pa, $pa );
+        }
+
+        CParamList oElemInfo;
+        oElemInfo.Push( pvecNames );
+        oElemInfo.SetIntProp(
+            propStRuleId, RuleLoc_partly_var );
+        oElemInfo.SetObjPtr(
+            propStTypeData, $vs.pTypeInfo );
+        if( !pAddrNode.IsEmpty() )
+            oElemInfo.SetObjPtr(
+                propStDirectAddr, pAddrNode );
+        oElemInfo.SetIntPtr(
+            4, ( guint32* )$id.start );
+        oElemInfo.SetIntPtr(
+            5, ( guint32* )$vs.stop );
+        $pElemInfo = oElemInfo.GetCfg();
+    }}
     ;
 
-var_spec
-    : simple_spec
-    | array_spec
-    | struct_type_access
-    | string_spec
+var_spec returns [ ObjPtr pTypeInfo ]
+    : ss=simple_spec
+    {{ $pTypeInfo = $ss.pTypeInfo; }}
+    | as=array_spec
+    {{ $pTypeInfo = $as.pTypeInfo; }}
+    | sta=struct_type_access
+    {{
+        // a named struct type: resolve it like a
+        // derived_type_access
+        CParamList oParams;
+        oParams.Push( $sta.ctx->getText() );
+        oParams.Push(
+            ( guint32 )RuleDerived_type_access );
+        $pTypeInfo = oParams.GetCfg();
+    }}
+    | sts=string_spec
+    {{ $pTypeInfo = $sts.pTypeInfo; }}
     ;
 
 // Virtual tokens for various purposes
@@ -2839,16 +3611,32 @@ class_instance_name
     : instance_path (caret_list)*
     ;
 
-// External member init
-external_member_init
-    : simple_spec
-    | array_spec
-    | instance_path
+// External sepc
+external_spec returns [ ObjPtr pTypeInfo ]
+    : ss=simple_spec
+    {{ $pTypeInfo = $ss.pTypeInfo; }}
+    | as=array_spec
+    {{ $pTypeInfo = $as.pTypeInfo; }}
+    | struct_type_access 
+    {{ /*unreachable */ }}
+    | fb_type_access 
+    {{ /*unreachable */ }}
+    | ref_type_access 
+    {{ /*unreachable */ }}
     ;
 
 // External var decls (for functions)
 external_var_decls
-    : TOK_VAR_EXTERNAL opt_constant external_decls? TOK_END_VAR
+    : TOK_VAR_EXTERNAL oc=opt_constant ed=external_decls? TOK_END_VAR
+    {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        bool bConstant =
+            ( $oc.tokid == stparser::TOK_CONSTANT );
+        stc::var_decl::BuildStExternalVars(
+            pCtx, $ed.pList, bConstant );
+    }}
     ;
 
 // Function access
@@ -2868,22 +3656,55 @@ func_access
     ;
 
 // Global var decl
-global_var_decl
-    : global_var_spec TOK_COLON global_var_type_set
+global_var_decl returns [ ObjPtr pDecl ]
+    : gs=global_var_spec TOK_COLON gts=global_var_type_set
+    {{
+        CParamList oDecl;
+        oDecl.Push( $gs.pNames );
+        oDecl.SetObjPtr( propStTypeData, $gts.pTypeInfo );
+        if( !$gs.pAddr.IsEmpty() )
+            oDecl.SetObjPtr( propStDirectAddr, $gs.pAddr );
+        // the source span, for diagnostics and symbol tokens
+        oDecl.SetIntPtr( 4, ( guint32* )$gs.start );
+        oDecl.SetIntPtr( 5, ( guint32* )$gs.stop );
+        $pDecl = oDecl.GetCfg();
+    }}
     ;
 
 global_var_name
     : identifier
     ;
 
-global_var_spec
-    : global_var_name ( TOK_COMMA global_var_name )*
-    | global_var_name locate_at
+global_var_spec returns [ ObjPtr pNames, ObjPtr pAddr ]
+    : first=global_var_name ( TOK_COMMA rest+=global_var_name )*
+    {{
+        StrVecPtr pvecNames( true );
+        auto& vecNames = ( *pvecNames )();
+        vecNames.push_back( $first.ctx->getText() );
+        for( auto& elem : $rest )
+            vecNames.push_back( elem->getText() );
+        $pNames = pvecNames;
+    }}
+    | gvn=global_var_name la=locate_at
+    {{
+        StrVecPtr pvecNames( true );
+        ( *pvecNames )().push_back( $gvn.ctx->getText() );
+        $pNames = pvecNames;
+        $pAddr = $la.pAddr;
+    }}
     ;
 
-global_var_type_set
-    : loc_var_spec_init
-    | fb_type_access
+// A bare type name (data type, FB, class or interface) is
+// parsed by simple_spec_init/simple_type_access as a derived
+// access; the symbol kind decides what it is at resolution time.
+// The fb_type_access alternative is kept as a reminder of the
+// spec shape, but it is shadowed by the same instance_path and
+// is unreachable.
+global_var_type_set returns [ ObjPtr pTypeInfo ]
+    : lsi=loc_var_spec_init
+    { $pTypeInfo = $lsi.pTypeInfo; }
+    | fta=fb_type_access
+    { /* unreachable */ }
     ;
 
 // Config init
@@ -2928,30 +3749,106 @@ method_var_decls
     ;
 
 // Global var decls
-global_var_decls
-    : TOK_VAR_GLOBAL opt_internal retain_or_constant? global_var_decl_list? TOK_END_VAR
+global_var_decls returns [ ObjPtr pDecls ]
+    : TOK_VAR_GLOBAL intro=opt_internal rc=retain_or_constant?
+      gl=global_var_decl_list? TOK_END_VAR
+    {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        auto& ost = pCtx->m_oSymTab;
+
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStGlobalVarDeclsNode ) );
+        auto pgvl = ( CStGlobalVarDeclsNode* )pObj;
+        pgvl->m_pScope = ost.GetCurrentScope();
+        pgvl->m_bInternal =
+            ( $intro.ctx->TOK_INTERNAL() != nullptr );
+        if( $rc.ctx )
+        {
+            pgvl->m_bConstant =
+                ( $rc.tokid == stparser::TOK_CONSTANT );
+            pgvl->m_bRetain =
+                ( $rc.tokid == stparser::TOK_RETAIN );
+        }
+
+        if( $gl.ctx != nullptr && !$gl.pList.IsEmpty() )
+        {
+            // VAR_GLOBAL INTERNAL marks the block internal; a
+            // plain VAR_GLOBAL keeps the public default
+            enumVarAccessType iat =
+                pgvl->m_bInternal ?
+                vaInternal : vaPublic;
+            stc::var_decl::BuildStVarDecls( pCtx,
+                $gl.pList, CStVarDeclNode::vcGlobal,
+                pgvl->m_bConstant, pgvl->m_bRetain,
+                false, iat,
+                pgvl->m_vecGlobalVars,
+                ( CStAstNodeBase* )pObj );
+        }
+
+        $pDecls = pObj;
+    }}
     ;
 
-retain_or_constant
+retain_or_constant returns [ gint32 tokid ]
     : TOK_RETAIN
+    { $tokid = stparser::TOK_RETAIN; }
     | TOK_CONSTANT
+    { $tokid = stparser::TOK_CONSTANT; }
     ;
 
-global_var_decl_list
-    : ( global_var_decl TOK_SEMICOLON )+
+global_var_decl_list returns [ ObjPtr pList ]
+    : first=global_var_decl TOK_SEMICOLON
+      ( rest+=global_var_decl TOK_SEMICOLON )*
+    {{
+        ObjVecPtr pvec( true );
+        auto& vec = ( *pvec )();
+        if( !$first.pDecl.IsEmpty() )
+            vec.push_back( $first.pDecl );
+        for( auto& elem : $rest )
+        {
+            if( elem == nullptr ||
+                elem->pDecl.IsEmpty() )
+                continue;
+            vec.push_back( elem->pDecl );
+        }
+        $pList = pvec;
+    }}
     ;
 
 // In/out decls
 in_out_decls
-    : TOK_VAR_IN_OUT in_out_var_decl_list? TOK_END_VAR
+    : TOK_VAR_IN_OUT
+      ( d+=in_out_var_decl TOK_SEMICOLON )*
+      TOK_END_VAR
+    {{
+        ObjPtr pList;
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                pList, p->pElemInfo );
+        }
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        stc::var_decl::BuildStVarDeclsForCurrentPou(
+            pCtx, pList, CStVarDeclNode::vcInOut,
+            false, false, false );
+    }}
     ;
 
 in_out_var_decl_list
     : (in_out_var_decl TOK_SEMICOLON)+
     ;
 
-in_out_var_decl
-    : var_decl
+in_out_var_decl returns [ ObjPtr pElemInfo ]
+    : vd=var_decl
+    {{ $pElemInfo = $vd.pElemInfo; }}
+    | lvd=loc_var_decl
+    {{ $pElemInfo = $lvd.pElemInfo; }}
     | fb_decl_no_init
     | array_conform_decl
     ;
@@ -2979,9 +3876,26 @@ multibits_type_name
     ;
 
 // Multi-part access
-multibit_part_access 
+multibit_part_access returns [ std::pair< int, Variant > oValPair ]
     : TOK_DOT TOK_INT
-    | TOK_DOT TOK_MULTPART_ACCESS
+    {
+        do{
+            auto initValue = ParseStNumericLiteral(
+                $TOK_INT.text.c_str(), TOK_INT );
+            auto& pValue = initValue.second;
+            if( pValue.IsEmpty() )
+            {
+                //TODO: emit error
+                break;
+            }
+            $oValPair = { TOK_INT, Variant( pValue ) };
+
+        }while( 0 );
+    }
+    | TOK_DOT tma=TOK_MULTPART_ACCESS
+    {
+        $oValPair = { TOK_MULTPART_ACCESS, Variant( $tma.text ) };
+    }
     ;
 
 // Instance specific init
@@ -3090,9 +4004,17 @@ opt_temp_var_member_list
     ;
 
 // Optional var decls init set
-opt_var_decls_init
-    : /* empty */
-    | (var_decls_init_set semicolons)+
+opt_var_decls_init returns [ ObjPtr pList ]
+    : ( d+=var_decls_init_set semicolons )*
+    {{
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                $pList, p->pElemInfo );
+        }
+    }}
     ;
 
 // Param assignment
@@ -3105,11 +4027,6 @@ param_assign
 // Param assignments
 param_assign_list
     : param_assign ( TOK_COMMA param_assign )*
-    ;
-
-// Pointer
-pointer
-    : TOK_REF_TO data_type_access
     ;
 
 // Prog access decl
@@ -3228,37 +4145,101 @@ string_spec returns [ ObjPtr pTypeInfo ]
     ;
 
 // Struct decl
-struct_decl
-    : TOK_STRUCT TOK_OVERLAP? struct_elem_decls TOK_END_STRUCT
+struct_decl returns [ ObjPtr pTypeInfo ]
+    : TOK_STRUCT TOK_OVERLAP? sed = struct_elem_decls TOK_END_STRUCT
+    {
+        CParamList oParams;
+        oParams.Push( "STRUCT" );
+        oParams.Push( stparser::TOK_STRUCT );
+        if( $TOK_OVERLAP )
+        {
+            oParams.SetBoolProp(
+                propStOverlap, true );
+        }
+        oParams.SetObjPtr(
+            propStTypeData, $sed.pElemList );
+        $pTypeInfo = oParams.GetCfg();
+    }
     ;
 
 // Struct elem decl
-struct_elem_decls
-    : struct_elem_decl ( semicolons struct_elem_decl )* opt_semicolons
+struct_elem_decls returns [ ObjPtr pElemList ]
+    : first=struct_elem_decl
+      ( semicolons rest+=struct_elem_decl )*
+      opt_semicolons
+    {
+        ObjVecPtr pvec( true );
+        auto& vec = ( *pvec )();
+        if( !$first.pElemInfo.IsEmpty() )
+            vec.push_back( $first.pElemInfo );
+        for( auto& elem : $rest )
+        {
+            if( elem == nullptr ||
+                elem->pElemInfo.IsEmpty() )
+                continue;
+            vec.push_back( elem->pElemInfo );
+        }
+        if( vec.empty() )
+            $pElemList.Clear();
+        else
+            $pElemList = pvec;
+    }
     ;
 
-struct_elem_decl
-    : struct_elem_name ( locate_at multibit_part_access )? TOK_COLON struct_elem_init_set
-    | var_decl_init
+struct_elem_decl returns [ ObjPtr pElemInfo ]
+    : sen=struct_elem_name ( la=locate_at mpa=multibit_part_access? )? TOK_COLON seis=struct_elem_init_set
+    {
+        CParamList oElemInfo;
+        oElemInfo.Push( $sen.ctx->getText() );
+        oElemInfo.SetObjPtr(
+            propStTypeData, $seis.pTypeInfo );
+        if( $la.ctx )
+            oElemInfo.SetObjPtr(
+                propStDirectAddr, $la.pAddr );
+        if( $mpa.ctx )
+        {
+            CParamList oMba;
+            oMba.SetIntProp( 0,
+                ( guint32 )$mpa.oValPair.first );
+            if( $mpa.oValPair.second.m_iType != typeNone )
+                oMba.SetProperty(
+                    1, $mpa.oValPair.second );
+            oElemInfo.SetObjPtr(
+                propStMbaValue, oMba.GetCfg() );
+        }
+        $pElemInfo = oElemInfo.GetCfg();
+    }
+    | vdi=var_decl_init
+    {
+        $pElemInfo = $vdi.pElemInfo;
+    }
     ;
 
 struct_elem_name
     : identifier
     ;
 
-struct_elem_init_set
-    : simple_spec_init
-    | subrange_spec_init
-    | ref_spec_init
-    | string_spec_init
-    | array_spec_init
-    | struct_spec_init
+struct_elem_init_set returns [ ObjPtr pTypeInfo ]
+    : s1=simple_spec_init
+    {{ $pTypeInfo = $s1.pTypeInfo; }}
+    | s2=subrange_spec_init
+    {{ $pTypeInfo = $s2.pTypeInfo; }}
+    | s3=ref_spec_init
+    {{ $pTypeInfo = $s3.pTypeInfo; }}
+    | s4=string_spec_init
+    {{ $pTypeInfo = $s4.pTypeInfo; }}
+    | s5=array_spec_init
+    {{ $pTypeInfo = $s5.pTypeInfo; }}
+    | s6=struct_spec_init
+    {{ $pTypeInfo = $s6.pTypeInfo; }}
     ;
 
 // Struct spec
-struct_spec
-    : struct_decl
-    | struct_spec_init
+struct_spec returns [ ObjPtr pTypeInfo ]
+    : sd=struct_decl
+    { $pTypeInfo = $sd.pTypeInfo; }
+    | ssi=struct_spec_init
+    { $pTypeInfo = $ssi.pTypeInfo; }
     ;
 
 // Struct var decl
@@ -3267,8 +4248,21 @@ struct_var_decl
     ;
 
 // Struct var decl init
-struct_var_decl_init
-    : variable_list TOK_COLON struct_spec_init
+struct_var_decl_init returns [ ObjPtr pVarInfo ]
+    : vl=variable_list TOK_COLON asi=struct_spec_init
+    {{
+         CParamList oElemInfo;
+         oElemInfo.Push( $vl.pvecNames );
+         oElemInfo.SetIntProp(
+            propStRuleId, RuleStruct_var_decl_init );
+         oElemInfo.SetObjPtr(
+            propStTypeData, $asi.pTypeInfo );
+         oElemInfo.SetIntPtr(
+            4, ( guint32* )$vl.start );
+         oElemInfo.SetIntPtr(
+            5, ( guint32* )$asi.stop );
+        $pVarInfo = oElemInfo.GetCfg();
+    }}
     ;
 
 // Task config list
@@ -3307,12 +4301,15 @@ ambiguous_type_ref
 
 // Var decl init simple set
 // Uses semantic predicates to further disambiguate simple type declarations
-var_decl_init_simple_set
-    : {IsSimpleSpec()}? simple_spec_init
-    | {IsSubrangeSpec()}? subrange_spec_init
-    | {IsRefSpec()}? ref_spec_init
-    | {IsStringSpec()}? string_spec_init
-    | ambiguous_spec_decl
+var_decl_init_simple_set returns [ ObjPtr pTypeInfo ]
+    : s1=simple_spec_init
+    {{ $pTypeInfo = $s1.pTypeInfo; }}
+    | s2=subrange_spec_init
+    {{ $pTypeInfo = $s2.pTypeInfo; }}
+    | s3=ref_spec_init
+    {{ $pTypeInfo = $s3.pTypeInfo; }}
+    | s4=string_spec_init
+    {{ $pTypeInfo = $s4.pTypeInfo; }}
     ;
 
 ambiguous_spec_decl
@@ -3321,19 +4318,33 @@ ambiguous_spec_decl
     ;
 
 // Var decls init set
-var_decls_init_set
-    : var_decl_init
-    | loc_var_decl
-    | loc_partly_var
+var_decls_init_set returns [ ObjPtr pElemInfo ]
+    : vdi=var_decl_init
+    {{ $pElemInfo = $vdi.pElemInfo; }}
+    | lvd=loc_var_decl
+    {{ $pElemInfo = $lvd.pElemInfo; }}
+    | lpv=loc_partly_var
+    {{ $pElemInfo = $lpv.pElemInfo; }}
     ;
 
 // Var member init
-var_member_init
-    : simple_spec_init
-    | string_spec
-    | array_var_decl
-    | struct_var_decl
-    | struct_decl
+var_member_init returns [ ObjPtr pTypeInfo ]
+    : s1=simple_spec_init
+    {{ $pTypeInfo = $s1.pTypeInfo; }}
+    | s2=string_spec
+    {{ $pTypeInfo = $s2.pTypeInfo; }}
+    | avd=array_var_decl
+    {{
+        // TODO: array_var_decl repeats an identifier list
+        // before the spec; the type info is not wired yet
+    }}
+    | svd=struct_var_decl
+    {{
+        // TODO: struct_var_decl names a struct type; not
+        // wired yet
+    }}
+    | sd=struct_decl
+    {{ $pTypeInfo = $sd.pTypeInfo; }}
     ;
 
 keywords
