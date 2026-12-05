@@ -1374,7 +1374,7 @@ struct CStVarDeclNode : public CStSymbolDeclNode
         vcTemp,
         vcGlobal,
         vcExternal,
-        vcStat
+        vcStatic
     };
 
     enum enumVarQualifier {
@@ -1409,6 +1409,11 @@ struct CStVarDeclNode : public CStSymbolDeclNode
         m_bExternal(false),
         m_bAtDirectAddress(false)
     { SetClassId( clsid( CStVarDeclNode ) ); }
+
+    bool IsSymbolResolved() const override;
+
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override;
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -1512,6 +1517,13 @@ struct CStStmtNode : public CStAstNodeBase
 
     CStStmtNode() : super()
     {}
+
+    virtual bool IsSymbolResolved() const
+    { return false; }
+
+    virtual gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind )
+    { return ERROR_NOT_IMPL; }
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -1719,7 +1731,10 @@ struct CStPouDeclNode : public CStTypeDeclNode
     enum enumPouType {
         ptProgram,
         ptFunctionBlock,
-        ptFunction
+        ptFunction,
+        ptClass,
+        ptInterface,
+        ptMethod,
     };
 
     enumPouType m_ePouType;
@@ -1728,8 +1743,22 @@ struct CStPouDeclNode : public CStTypeDeclNode
     // variables, not POU-scope members
     std::vector< ObjPtr > m_vecExternalVars;
 
+    ObjPtr m_pReturnType;
+    std::vector< ObjPtr > m_vecVariables;
+    std::vector< ObjPtr > m_vecStatements;
+    std::vector< ObjPtr > m_vecInputVars;
+    std::vector< ObjPtr > m_vecOutputVars;
+    std::vector< ObjPtr > m_vecInOutVars;
+    std::vector< ObjPtr > m_vecLocalVars;
+    std::vector< ObjPtr > m_vecTempVars;
+
     CStPouDeclNode() : super()
     {}
+
+    bool IsSymbolResolved() const override;
+
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override;
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -1741,13 +1770,6 @@ struct CStProgramDecl : public CStPouDeclNode
 {
     typedef CStPouDeclNode super;
 
-    std::vector< ObjPtr > m_vecVariables;
-    std::vector< ObjPtr > m_vecStatements;
-    std::vector< ObjPtr > m_vecInputVars;
-    std::vector< ObjPtr > m_vecOutputVars;
-    std::vector< ObjPtr > m_vecInOutVars;
-    std::vector< ObjPtr > m_vecLocalVars;
-    std::vector< ObjPtr > m_vecTempVars;
     std::vector< ObjPtr > m_vecAccessVars;
     std::vector< std::string > m_vecUsingNamespaces;
 
@@ -1760,6 +1782,7 @@ struct CStProgramDecl : public CStPouDeclNode
     virtual std::string GetNodeInfo() const override;
 };
 
+class CStInterfaceDecl;
 /**
  * @brief Function block declaration
  */
@@ -1783,15 +1806,10 @@ struct CStFunctionBlockDecl : public CStPouDeclNode
     // the first member lookup; empty while unresolved
     ObjPtr m_pBaseType;
     std::vector< ObjPtr > m_vecUsings;
-    std::vector< ObjPtr > m_vecVariables;
     std::vector< ObjPtr > m_vecMethods;
-    std::vector< ObjPtr > m_vecInputVars;
-    std::vector< ObjPtr > m_vecOutputVars;
-    std::vector< ObjPtr > m_vecInOutVars;
-    std::vector< ObjPtr > m_vecLocalVars;
-    std::vector< ObjPtr > m_vecTempVars;
-    std::vector< std::string > m_vecImplements;
-    std::vector< ObjPtr > m_vecStatements;
+    std::vector< ObjPtr > m_vecProperties;
+
+    std::map< std::string, CStInterfaceDecl* > m_mapImplements;
 
     CStFunctionBlockDecl() : super(),
         m_eModifier(fbmNone)
@@ -1818,15 +1836,6 @@ struct CStFunctionDecl : public CStPouDeclNode
 {
     typedef CStPouDeclNode super;
 
-    ObjPtr m_pReturnType;
-    std::vector< ObjPtr > m_vecVariables;
-    std::vector< ObjPtr > m_vecStatements;
-    std::vector< ObjPtr > m_vecInputVars;
-    std::vector< ObjPtr > m_vecOutputVars;
-    std::vector< ObjPtr > m_vecInOutVars;
-    std::vector< ObjPtr > m_vecLocalVars;
-    std::vector< ObjPtr > m_vecTempVars;
-
     CStFunctionDecl() : super()
     { SetClassId( clsid( CStFunctionDecl ) ); }
 
@@ -1836,21 +1845,12 @@ struct CStFunctionDecl : public CStPouDeclNode
 /**
  * @brief Method declaration within function block
  */
-struct CStMethodDecl : public CStTypeDeclNode
+struct CStMethodDecl : public CStPouDeclNode
 {
-    typedef CStTypeDeclNode super;
+    typedef CStPouDeclNode super;
 
     enumVarAccessType m_eAccessType;
     bool m_bGlobalNamespace;
-    ObjPtr m_pReturnType;
-    std::vector< std::string > m_vecQualifiedName;
-    std::vector< ObjPtr > m_vecVariables;
-    std::vector< ObjPtr > m_vecStatements;
-    std::vector< ObjPtr > m_vecInputVars;
-    std::vector< ObjPtr > m_vecOutputVars;
-    std::vector< ObjPtr > m_vecInOutVars;
-    std::vector< ObjPtr > m_vecLocalVars;
-    std::vector< ObjPtr > m_vecTempVars;
 
     CStMethodDecl() : super(),
         m_eAccessType(vaPublic),
@@ -1915,9 +1915,9 @@ struct CStNamespaceDecl : public CStScopeNodeDecl
 /**
  * @brief Interface declaration
  */
-struct CStInterfaceDecl : public CStTypeDeclNode
+struct CStInterfaceDecl : public CStPouDeclNode
 {
-    typedef CStTypeDeclNode super;
+    typedef CStPouDeclNode super;
 
     std::string m_strName;
     std::vector< ObjPtr > m_vecMethods;

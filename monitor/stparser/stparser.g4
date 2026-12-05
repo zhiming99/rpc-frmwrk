@@ -355,7 +355,7 @@ prog_data_source
 // ============================================================
 
 data_sink
-    : ( resource_name TOK_DOT )? global_var_name ( TOK_DOT struct_elem_name )?
+    : global_var_access | direct_variable
     ;
 
 data_source
@@ -388,7 +388,7 @@ dot_tokid
 // ============================================================
 
 global_var_access
-    : opt_tokid_dot identifier opt_dot_tokid
+    : ( resource_name TOK_DOT )? global_var_name ( TOK_DOT struct_elem_name  )?
     ;
 
 symbolic_variable returns [ ObjPtr pExpr ]
@@ -1334,8 +1334,11 @@ fb_decl returns [ ObjPtr pDecl ]
           {
               StrVecPtr pNames( $ic.pNames );
               if( !pNames.IsEmpty() )
+              {
                   for( auto& elem : ( *pNames )() )
-                      pfb->m_vecImplements.push_back( elem );
+                      pfb->m_mapImplements.insert(
+                          { elem, nullptr } );
+              }
           }
 
           USINGS_ARR vecUsings;
@@ -1380,6 +1383,19 @@ fb_decl returns [ ObjPtr pDecl ]
               pfb->m_pSymbol->SetTokens(
                   $TOK_FUNCTION_BLOCK,
                   $TOK_END_FUNCTION_BLOCK );
+
+          gint32 ret = pfb->ResolveSymbol(
+            pCtx, symFunctionBlock );
+          if( ret == -ENOENT )
+          {
+                ret = ost.AddUnsolved( $pDecl,
+                ([]( ObjPtr& pObj, void* pctx )->gint32
+                {
+                    auto pfb = ( CStFunctionBlockDecl* )pObj;
+                    return pfb->ResolveSymbol(
+                        pctx, symFunctionBlock );
+                }));
+          }
           ost.PopScope();
       }}
     ;
@@ -1903,29 +1919,77 @@ io_var_decls
     ;
 
 input_decls
-    : TOK_VAR_INPUT retain? input_decl_list? TOK_END_VAR
+    : TOK_VAR_INPUT rt=retain? d=input_decl_list? TOK_END_VAR
+    {{
+        bool bRetain = $rt.ctx != nullptr &&
+            ( $rt.tokid == stparser::TOK_RETAIN );
+        if( $d.ctx != nullptr )
+        {
+            auto pParser =
+                static_cast< CStParser* >( this );
+            auto pCtx = pParser->GetParseContext();
+            stc::var_decl::BuildStVarDeclsForCurrentPou(
+                pCtx, $d.pList, CStVarDeclNode::vcInput,
+                false, bRetain, false );
+        }
+    }}
     ;
 
-input_decl_list
-    : ( input_decl semicolons )+
+input_decl_list returns [ ObjPtr pList ]
+    : ( d+=input_decl semicolons )+
+    {{
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                $pList, p->pElemInfo );
+        }
+    }}
     ;
 
-input_decl
-    : var_decl_init
-    | loc_var_decl
+input_decl returns [ ObjPtr pElemInfo ]
+    : vdi=var_decl_init
+    {{ $pElemInfo = $vdi.pElemInfo; }}
+    | lvd=loc_var_decl
+    {{ $pElemInfo = $lvd.pElemInfo; }}
     | array_conform_decl
     ;
 
 output_decls
-    : TOK_VAR_OUTPUT retain? output_decl_list? TOK_END_VAR
+    : TOK_VAR_OUTPUT rt=retain? d=output_decl_list? TOK_END_VAR
+    {{
+        bool bRetain = $rt.ctx != nullptr &&
+            ( $rt.tokid == stparser::TOK_RETAIN );
+        if( $d.ctx != nullptr )
+        {
+            auto pParser =
+                static_cast< CStParser* >( this );
+            auto pCtx = pParser->GetParseContext();
+            stc::var_decl::BuildStVarDeclsForCurrentPou(
+                pCtx, $d.pList,
+                CStVarDeclNode::vcOutput,
+                false, bRetain, false );
+        }
+    }}
     ;
 
-output_decl_list
-    : ( output_decl semicolons )+
+output_decl_list returns [ ObjPtr pList ]
+    : ( d+=output_decl semicolons )+
+    {{
+        for( auto& p : $d )
+        {
+            if( p == nullptr )
+                continue;
+            stc::var_decl::AppendStDecl(
+                $pList, p->pElemInfo );
+        }
+    }}
     ;
 
-output_decl
-    : input_decl
+output_decl returns [ ObjPtr pElemInfo ]
+    : d=input_decl
+    { $pElemInfo = $d.pElemInfo; }
     ;
 
 setter_or_getter
@@ -3397,8 +3461,8 @@ access_decl
     ;
 
 access_path
-    : identifier
-    | access_path TOK_DOT identifier
+    : ( resource_name TOK_DOT )? direct_variable
+    | 
     ;
 
 access_direction

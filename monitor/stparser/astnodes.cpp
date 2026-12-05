@@ -1141,9 +1141,7 @@ gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
             ret = ptdType->ResolveSymbol(
                 pctx, symVarTypeMask );
             if( ret == -ENOENT )
-            {
                 ret = 0;   // forward reference, retried later
-            }
             else if( ERROR( ret ) )
             {
                 pCtx->LogError( pStart,
@@ -1222,10 +1220,7 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
         auto pScope = pCtx->m_oSymTab.GetCurrentScope();
         if( pScope.IsEmpty() ||
             pScope->m_pSymbol.IsEmpty() )
-        {
-            ret = -EFAULT;
             break;
-        }
 
         CStSymbol* pSym = pScope->m_pSymbol;
         if( pSym == nullptr ||
@@ -1235,36 +1230,55 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
             break;
         }
 
-        // only the function block declaration is built
+        /* only the function block declaration is built
         // today; program/function/method nodes will
         // join here later
         if( pSym->m_pDeclNode->GetClsid() !=
-            clsid( CStFunctionBlockDecl ) )
+            clsid( CStFunctionBlockDecl ) && 
+            pSym->m_pDeclNode->GetClsid() !=
+            clsid( CStMethodDecl ) )
             break;
-
-        CStFunctionBlockDecl* pfb = pSym->m_pDeclNode;
+        */
+        CStPouDeclNode* pfb = pSym->m_pDeclNode;
+        if( pfb == nullptr )
+        {
+            ret = -EFAULT;
+            break;
+        }
 
         std::vector< ObjPtr >* pvecOut = nullptr;
         switch( eCategory )
         {
         case CStVarDeclNode::vcInput:
-            pvecOut = &pfb->m_vecInputVars;
-            break;
+            {
+                pvecOut = &pfb->m_vecInputVars;
+                break;
+            }
         case CStVarDeclNode::vcOutput:
-            pvecOut = &pfb->m_vecOutputVars;
-            break;
+            {
+                pvecOut = &pfb->m_vecOutputVars;
+                break;
+            }
         case CStVarDeclNode::vcInOut:
-            pvecOut = &pfb->m_vecInOutVars;
-            break;
+            {
+                pvecOut = &pfb->m_vecInOutVars;
+                break;
+            }
         case CStVarDeclNode::vcLocal:
-            pvecOut = &pfb->m_vecLocalVars;
-            break;
+            {
+                pvecOut = &pfb->m_vecLocalVars;
+                break;
+            }
         case CStVarDeclNode::vcTemp:
-            pvecOut = &pfb->m_vecTempVars;
-            break;
+            {
+                pvecOut = &pfb->m_vecTempVars;
+                break;
+            }
         default:
-            pvecOut = &pfb->m_vecVariables;
-            break;
+            {
+                pvecOut = &pfb->m_vecVariables;
+                break;
+            }
         }
 
         size_t nStart = pvecOut->size();
@@ -1272,7 +1286,7 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
             eCategory, bConstant, bRetain, bNonRetain,
             eAccess, *pvecOut, ( CStAstNodeBase* )pfb );
 
-        if( ERROR( ret ) && ret != -ENOENT )
+        if( ERROR( ret ) )
             break;
 
         if( pvecOut != &pfb->m_vecVariables )
@@ -2330,8 +2344,10 @@ gint32 LookupPouMember( CStParseContext* pCtx,
         }
 
         // 3. the implemented interfaces
-        for( auto& strIf : pfb->m_vecImplements )
+        for( auto& elem : pfb->m_mapImplements )
         {
+            auto& strIf = elem.first;
+            
             auto& ost = pCtx->m_oSymTab;
             std::vector< stdstr > vecComps =
                 ost.BreakdownQualified( strIf );
@@ -2363,6 +2379,82 @@ gint32 LookupPouMember( CStParseContext* pCtx,
 
 } // namespace
 
+bool CStVarDeclNode::IsSymbolResolved() const
+{ return false; }
+
+gint32 CStVarDeclNode::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{ return ERROR_NOT_IMPL; }
+
+bool CStPouDeclNode::IsSymbolResolved() const
+{
+    bool bRet = true;
+    do{
+        for( auto& elem : m_vecExternalVars )
+        {
+            CStVarDeclNode* pVar = elem;
+            if( pVar == nullptr )
+                continue;
+            if( !pVar->IsSymbolResolved() ) 
+            {
+                bRet = false;
+                break;
+            }
+        }
+        if( !bRet )
+            break;
+
+        if( !m_pReturnType.IsEmpty() )
+        {
+            CStTypeDeclNode* pt = m_pReturnType;
+            if( pt != nullptr &&
+                !pt->IsSymbolResolved() )
+            {
+                bRet = false;
+                break;
+            }
+        }
+        
+        for( auto& elem : m_vecVariables )
+        {
+            CStVarDeclNode* p = elem;
+            if( p == nullptr )
+                continue;
+            
+            if( p != nullptr &&
+                !p->IsSymbolResolved() )
+            {
+                bRet = false;
+                break;
+            }
+        }
+        if( !bRet )
+            break;
+
+        for( auto& elem : m_vecStatements )
+        {
+            CStStmtNode* p = elem;
+            if( p == nullptr )
+                continue;
+            
+            if( p != nullptr &&
+                !p->IsSymbolResolved() )
+            {
+                bRet = false;
+                break;
+            }
+        }
+        if( !bRet )
+            break;
+
+    }while( 0 );
+    return bRet;
+}
+
+gint32 CStPouDeclNode::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{ return ERROR_NOT_IMPL; }
+
 gint32 CStFunctionBlockDecl::LookupMember(
     CStParseContext* pCtx,
     const stdstr& strName, ObjPtr& pMemberType )
@@ -2381,10 +2473,34 @@ bool CStFunctionBlockDecl::IsSymbolResolved() const
     // scope are linked; base and member types are resolved on
     // demand by LookupMember.  A node that is being resolved or
     // turned out cyclic is never reported as resolved.
-    if( m_iState == tsInProgress || m_iState == tsInvalid )
-        return false;
-    return m_pSymbol != nullptr &&
-        m_pSymbol->m_pDefScope != nullptr;
+    bool bret = false;
+    do{
+        if( m_iState == tsInProgress ||
+            m_iState == tsInvalid )
+            break;
+
+        if( m_pSymbol == nullptr ||
+            m_pSymbol->m_pDefScope == nullptr )
+            break;
+
+        if( !m_strExtends.empty() &&
+            m_pBaseType.IsEmpty() ) 
+            break;
+
+        bool bEmpty;
+        for( auto& elem : m_mapImplements )
+        {
+            if( elem.second == nullptr )
+            {
+                bEmpty = true;
+                break;
+            }
+        }
+        if( bEmpty )
+            break;
+
+    }while( 0 );
+    return bret;
 }
 
 gint32 CStFunctionBlockDecl::ResolveSymbol(
@@ -2396,6 +2512,7 @@ gint32 CStFunctionBlockDecl::ResolveSymbol(
     }while( 0 );
     return ret;
 }
+
 bool CStSubrangeTypeDeclNode::IsSymbolResolved() const
 {
     if( m_iDirectType != stparser::RuleSubrange_type_decl )
