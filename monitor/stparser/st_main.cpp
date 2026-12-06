@@ -133,6 +133,8 @@ static FactoryPtr InitClassFactory()
     INIT_MAP_ENTRY( CStFunctionBlockDecl );
     INIT_MAP_ENTRY( CStFunctionDecl );
     INIT_MAP_ENTRY( CStMethodDecl );
+    INIT_MAP_ENTRY( CStClassDecl );
+    INIT_MAP_ENTRY( CStPropertyDecl );
 
     // AST Other Declaration Nodes
     INIT_MAP_ENTRY( CStNamespaceDecl );

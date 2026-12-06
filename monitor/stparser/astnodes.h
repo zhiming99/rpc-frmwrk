@@ -622,6 +622,11 @@ struct CStStmtListNode : public CStAstNodeBase
     CStStmtListNode() : super()
     { SetClassId( clsid( CStStmtListNode ) ); }
 
+    bool IsSymbolResolved() const;
+
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind );
+
     virtual std::string GetNodeInfo() const override;
 };
 
@@ -1374,7 +1379,7 @@ struct CStVarDeclNode : public CStSymbolDeclNode
         vcTemp,
         vcGlobal,
         vcExternal,
-        vcStatic
+        vcAccess
     };
 
     enum enumVarQualifier {
@@ -1569,7 +1574,7 @@ struct CStIfStmt : public CStStmtNode
     struct CIfBranch
     {
         ObjPtr m_pCondition;
-        std::vector< ObjPtr > m_vecStatements;
+        ObjPtr  m_pStmtList;
     };
 
     ObjPtr m_pCondition;
@@ -1618,7 +1623,7 @@ struct CStForStmt : public CStStmtNode
     ObjPtr m_pStartValue;
     ObjPtr m_pEndValue;
     ObjPtr m_pStepValue;
-    std::vector< ObjPtr > m_vecStatements;
+    ObjPtr m_pStmtList;
     std::vector< ObjPtr > m_vecBody;
 
     CStForStmt() : super()
@@ -1635,7 +1640,7 @@ struct CStWhileStmt : public CStStmtNode
     typedef CStStmtNode super;
 
     ObjPtr m_pCondition;
-    std::vector< ObjPtr > m_vecStatements;
+    ObjPtr m_pStmtList;
     std::vector< ObjPtr > m_vecBody;
 
     CStWhileStmt() : super()
@@ -1652,7 +1657,7 @@ struct CStRepeatStmt : public CStStmtNode
     typedef CStStmtNode super;
 
     ObjPtr m_pCondition;
-    std::vector< ObjPtr > m_vecStatements;
+    ObjPtr m_pStmtList;
     std::vector< ObjPtr > m_vecBody;
 
     CStRepeatStmt() : super()
@@ -1677,7 +1682,7 @@ struct CStCaseStmt : public CStStmtNode
     struct CCaseBranch
     {
         std::vector< CSelectRange > m_vecSelectors;
-        std::vector< ObjPtr > m_vecStatements;
+        ObjPtr m_pStmtList;
     };
 
     ObjPtr m_pExpression;
@@ -1737,6 +1742,14 @@ struct CStPouDeclNode : public CStTypeDeclNode
         ptMethod,
     };
 
+    enum enumModifier {
+        fbmNone,
+        fbmStatic,
+        fbmAbstract,
+        fbmFinal
+    };
+
+    enumModifier m_eModifier = fbmNone;
     enumPouType m_ePouType;
     bool m_bInternal = false;
     // declarations from VAR_EXTERNAL: references to global
@@ -1745,12 +1758,16 @@ struct CStPouDeclNode : public CStTypeDeclNode
 
     ObjPtr m_pReturnType;
     std::vector< ObjPtr > m_vecVariables;
-    std::vector< ObjPtr > m_vecStatements;
+    ObjPtr m_pStmtList;
     std::vector< ObjPtr > m_vecInputVars;
     std::vector< ObjPtr > m_vecOutputVars;
     std::vector< ObjPtr > m_vecInOutVars;
     std::vector< ObjPtr > m_vecLocalVars;
     std::vector< ObjPtr > m_vecTempVars;
+
+    std::vector< ObjPtr > m_vecUsings;
+    std::vector< ObjPtr > m_vecMethods;
+    std::vector< ObjPtr > m_vecProperties;
 
     CStPouDeclNode() : super()
     {}
@@ -1771,7 +1788,6 @@ struct CStProgramDecl : public CStPouDeclNode
     typedef CStPouDeclNode super;
 
     std::vector< ObjPtr > m_vecAccessVars;
-    std::vector< std::string > m_vecUsingNamespaces;
 
     CStProgramDecl() : super()
     {
@@ -1786,36 +1802,23 @@ class CStInterfaceDecl;
 /**
  * @brief Function block declaration
  */
-struct CStFunctionBlockDecl : public CStPouDeclNode
+struct CStClassDecl : public CStPouDeclNode
 {
     typedef CStPouDeclNode super;
 
-    enum enumModifier {
-        fbmNone,
-        fbmStatic,
-        fbmAbstract,
-        fbmFinal
-    };
 
-    // Alias for compatibility with astfactory.h
-    typedef enumModifier enumFbModifier;
-
-    enumModifier m_eModifier;
     std::string m_strExtends;
+    ObjPtr m_pBaseType;
+
     // the resolved base type node for m_strExtends, cached on
     // the first member lookup; empty while unresolved
-    ObjPtr m_pBaseType;
-    std::vector< ObjPtr > m_vecUsings;
-    std::vector< ObjPtr > m_vecMethods;
-    std::vector< ObjPtr > m_vecProperties;
 
     std::map< std::string, CStInterfaceDecl* > m_mapImplements;
 
-    CStFunctionBlockDecl() : super(),
-        m_eModifier(fbmNone)
+    CStClassDecl() : super()
     {
-        m_ePouType = ptFunctionBlock;
-        SetClassId( clsid( CStFunctionBlockDecl ) );
+        m_ePouType = ptClass;
+        SetClassId( clsid( CStClassDecl ) );
     }
 
     gint32 LookupMember( CStParseContext* pCtx,
@@ -1850,16 +1853,46 @@ struct CStMethodDecl : public CStPouDeclNode
     typedef CStPouDeclNode super;
 
     enumVarAccessType m_eAccessType;
-    bool m_bGlobalNamespace;
+    bool m_bOverride = false;
 
     CStMethodDecl() : super(),
-        m_eAccessType(vaPublic),
-        m_bGlobalNamespace(false)
+        m_eAccessType(vaPublic)
     { SetClassId( clsid( CStMethodDecl ) ); }
 
     virtual std::string GetNodeInfo() const override;
 };
 
+struct CStPropertyDecl : public CStPouDeclNode
+{
+    typedef CStPouDeclNode super;
+
+    enumVarAccessType m_eAccessType = vaPublic;
+    bool m_bOverride = false;
+    bool m_bGet = true;
+
+    CStPropertyDecl() : super()
+    { SetClassId( clsid( CStPropertyDecl ) ); }
+
+    virtual std::string GetNodeInfo() const override;
+};
+
+struct CStFunctionBlockDecl : public CStClassDecl
+{
+    typedef CStClassDecl super;
+
+    // Alias for compatibility with astfactory.h
+    typedef enumModifier enumFbModifier;
+
+    CStFunctionBlockDecl() : super()
+    {
+        m_ePouType = ptFunctionBlock;
+        SetClassId( clsid( CStFunctionBlockDecl ) );
+    }
+    bool IsSymbolResolved() const override;
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override
+    { return ERROR_NOT_IMPL; }
+};
 // ============================================================================
 // Other Declaration Nodes
 // ============================================================================
@@ -1918,10 +1951,6 @@ struct CStNamespaceDecl : public CStScopeNodeDecl
 struct CStInterfaceDecl : public CStPouDeclNode
 {
     typedef CStPouDeclNode super;
-
-    std::string m_strName;
-    std::vector< ObjPtr > m_vecMethods;
-    std::vector< ObjPtr > m_vecMethodDecls;
 
     CStInterfaceDecl() : super()
     { SetClassId( clsid( CStInterfaceDecl ) ); }
@@ -2638,8 +2667,10 @@ REGISTER_AST_NODE( CStCaseStmt );
 REGISTER_AST_NODE( CStPragmaStmt );
 REGISTER_AST_NODE( CStProgramDecl );
 REGISTER_AST_NODE( CStFunctionBlockDecl );
+REGISTER_AST_NODE( CStClassDecl );
 REGISTER_AST_NODE( CStFunctionDecl );
 REGISTER_AST_NODE( CStMethodDecl );
+REGISTER_AST_NODE( CStPropertyDecl );
 REGISTER_AST_NODE( CStNamespaceDecl );
 REGISTER_AST_NODE( CStInterfaceDecl );
 REGISTER_AST_NODE( CStVarConfigDecl );

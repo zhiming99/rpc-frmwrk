@@ -45,9 +45,10 @@ enum enumScopeKind {
     scopeInvalid = -1,
     scopeGlobal = 0,  // the root scope, holds globals and top-level decls
     scopeNamespace,   // NAMESPACE...END_NAMESPACE
-    scopePou,         // PROGRAM/FUNCTION/FUNCTION_BLOCK/METHOD members
+    scopePou,         // PROGRAM/FUNCTION/FUNCTION_BLOCK/CLASS
     scopeStruct,      // STRUCT member fields
-    scopeInterface,   // INTERFACE methods
+    scopeInterface,   // INTERFACE
+    scopeMethod,      // fb/class methods
 };
 
 struct CStScope;

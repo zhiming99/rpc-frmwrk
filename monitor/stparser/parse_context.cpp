@@ -1577,9 +1577,11 @@ static ScopePtr FindStMemberScope( ScopePtr pScope )
     return pScope;
 }
 
-gint32 ResolveSymbolicRef( CStParseContext* pCtx,
-    const std::vector<std::string>& vecNames,
-    SymPtr& pSym, gint32& iOffset, CStScope* pCurScope,
+gint32 ResolveSymbolicRef(
+    CStParseContext* pCtx,
+    const std::vector<stdstr>& vecNames,
+    SymPtr& pSym, gint32& iOffset,
+    CStScope* pCurScope,
     enumSymKind eKind )
 {
     pSym.Clear();
@@ -1612,10 +1614,11 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     ScopePtr pScope = ( pCurScope == nullptr ?
         ost.GetCurrentScope() : ScopePtr( pCurScope ) );
 
-    // 'THIS' (case-insensitive) denotes the instance of the
-    // enclosing function block or class. Its members live in the
-    // scope that owns that unit, not in an inner block scope, so
-    // the lookup starts there and never walks further out.
+    // 'THIS' (case-insensitive) denotes the instance
+    // of the enclosing function block or class. Its
+    // members live in the scope that owns that unit,
+    // not in an inner block scope, so the lookup
+    // starts there and never walks further out.
     if( strcasecmp( vecNames[ 0 ].c_str(), "THIS" ) == 0 )
     {
         ScopePtr pThisScope = FindStMemberScope( pScope );
@@ -1639,29 +1642,33 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
         if( eMatch == refMatchPartial )
             return -ENOENT;
 
-        // the first member did not resolve; report 'THIS'
-        // itself as the bound prefix so the caller can still
-        // tell which instance the members belong to
+        // the first member did not resolve; report
+        // 'THIS' itself as the bound prefix so the
+        // caller can still tell which instance the
+        // members belong to
         pSym = pThisScope->m_pSymbol;
         iOffset = 1;
         return -ENOENT;
     }
 
-    // 'SUPER' (case-insensitive) denotes the base function
-    // block or class of the enclosing unit. The base type name
-    // comes from the unit's declaration, and its members are
-    // looked up in the scope the base type owns.
+    // 'SUPER' (case-insensitive) denotes the base
+    // function block or class of the enclosing unit.
+    // The base type name comes from the unit's
+    // declaration, and its members are looked up in
+    // the scope the base type owns.
     if( strcasecmp( vecNames[ 0 ].c_str(), "SUPER" ) == 0 )
     {
-        ScopePtr pThisScope = FindStMemberScope( pScope );
-        // 'SUPER' outside an FB or a class is a semantic error,
-        // same as 'THIS'
+        ScopePtr pThisScope =
+            FindStMemberScope( pScope );
+        // 'SUPER' outside an FB or a class is a
+        // semantic error, same as 'THIS'
         if( pThisScope.IsEmpty() )
             return -EINVAL;
 
         SymPtr pUnit = pThisScope->m_pSymbol;
         std::string strBase;
         bool bHasDecl = false;
+        SymPtr pBase;
         if( !pUnit->m_pDeclNode.IsEmpty() &&
             pUnit->m_pDeclNode->GetClsid() ==
                 clsid( CStFunctionBlockDecl ) )
@@ -1669,48 +1676,59 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
             bHasDecl = true;
             CStFunctionBlockDecl* pFb = pUnit->m_pDeclNode;
             if( pFb != nullptr )
+            {
                 strBase = pFb->m_strExtends;
+                if( !pFb->m_pBaseType.IsEmpty() )
+                {
+                    CStPouDeclNode* pNode =
+                        pFb->m_pBaseType;
+                    pBase = pNode->m_pSymbol;
+                }
+            }
         }
         if( strBase.empty() )
         {
-            // an FB whose declaration has no EXTENDS clause can
-            // never have a SUPER, so do not ask the caller to
-            // retry; without a declaration node there is still
-            // nothing to judge, and a class node is not built
+            // an FB whose declaration has no EXTENDS
+            // clause can never have a SUPER, so do not
+            // ask the caller to retry; without a
+            // declaration node there is still nothing
+            // to judge, and a class node is not built
             // yet, so those cases stay retryable
             return bHasDecl ? -EINVAL : -ENOENT;
         }
 
-        // the base type is visible where the derived type is
-        // declared, i.e. in the parent scope of the unit
-        std::vector< std::string > vecBase =
-            ost.BreakdownQualified( strBase );
-        if( vecBase.empty() )
-            return -ENOENT;
+        if( pBase.IsEmpty() )
+        {
+            // the base type is visible where the
+            // derived type is declared, i.e. in the
+            // parent scope of the unit
+            std::vector< std::string > vecBase =
+                ost.BreakdownQualified( strBase );
+            if( vecBase.empty() )
+                return -ENOENT;
 
-        SymPtr pBase;
-        gint32 ret = ResolveTypeRef( pCtx, vecBase,
-            symUnknown, pThisScope->m_pParent, pBase );
-        if( ERROR( ret ) || pBase.IsEmpty() ||
-            pBase->m_pDefScope == nullptr )
-            return -ENOENT;
+            gint32 ret = ResolveTypeRef( pCtx, vecBase,
+                symUnknown, pThisScope->m_pParent, pBase );
+            if( ERROR( ret ) || pBase.IsEmpty() ||
+                pBase->m_pDefScope == nullptr )
+                return -ENOENT;
+        }
 
         // bare 'SUPER': the base type itself
         pSym = pBase;
         if( vecNames.size() == 1 )
             return 0;
 
-        enumRefMatch eMatch = ResolvePathInScope( ost,
-            vecNames, 1,
-            ScopePtr( pBase->m_pDefScope ), pSym, iOffset,
-            eKind );
+        enumRefMatch eMatch = ResolvePathInScope(
+            ost, vecNames, 1, pBase->m_pDefScope,
+            pSym, iOffset, eKind );
         if( eMatch == refMatchFull )
             return 0;
         if( eMatch == refMatchPartial )
             return -ENOENT;
 
-        // the first member did not resolve; report 'SUPER'
-        // itself as the bound prefix
+        // the first member did not resolve; report
+        // 'SUPER' itself as the bound prefix
         pSym = pBase;
         iOffset = 1;
         return -ENOENT;
@@ -1720,8 +1738,8 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     {
         // 1. the declarations of this scope
         enumRefMatch eMatch = ResolvePathInScope(
-            ost, vecNames, uStart, pScope, pSym, iOffset,
-            eKind );
+            ost, vecNames, uStart, pScope,
+            pSym, iOffset, eKind );
         if( eMatch == refMatchFull )
             return 0;
         if( eMatch == refMatchPartial )
@@ -1804,9 +1822,11 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     return -ENOENT;
 }
 
-gint32 ResolveSymbolicRef( CStParseContext* pCtx,
+gint32 ResolveSymbolicRef(
+    CStParseContext* pCtx,
     const std::string& strName,
-    SymPtr& pSym, gint32& iOffset, CStScope* pCurScope,
+    SymPtr& pSym, gint32& iOffset,
+    CStScope* pCurScope,
     enumSymKind eKind )
 {
     pSym.Clear();
@@ -1839,6 +1859,7 @@ bool IsCompositeType( gint32 iType )
         stparser::TOK_PROPERTY,
         stparser::TOK_RESOURCE,
         stparser::TOK_TASK,
+        stparser::TOK_METHOD,
     };
     constexpr size_t iSize =
         sizeof( arrTypes )/sizeof( gint32 );

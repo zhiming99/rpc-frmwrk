@@ -1033,11 +1033,13 @@ void AppendStDecl( ObjPtr& pList, const ObjPtr& pDecl )
     ( *pOut )().push_back( pDecl );
 }
 
-gint32 BuildStVarDecls( void* pctx, const ObjPtr& pDeclList,
+gint32 BuildStVarDecls(
+    void* pctx, const ObjPtr& pDeclList,
     CStVarDeclNode::enumVarCategory eCategory,
-    bool bConstant, bool bRetain, bool bNonRetain,
-    enumVarAccessType eAccess,
-    std::vector< ObjPtr >& vecOut, CStAstNodeBase* pOwner )
+    bool bConstant, bool bRetain,
+    bool bNonRetain, enumVarAccessType eAccess,
+    std::vector< ObjPtr >& vecOut,
+    CStAstNodeBase* pOwner )
 {
     if( pctx == nullptr )
         return -EINVAL;
@@ -1217,7 +1219,8 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
     do{
         auto pCtx = reinterpret_cast
             < CStParseContext* >( pctx );
-        auto pScope = pCtx->m_oSymTab.GetCurrentScope();
+        auto& ost = pCtx->m_oSymTab;
+        auto pScope = ost.GetCurrentScope();
         if( pScope.IsEmpty() ||
             pScope->m_pSymbol.IsEmpty() )
             break;
@@ -1274,11 +1277,27 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
                 pvecOut = &pfb->m_vecTempVars;
                 break;
             }
+        case CStVarDeclNode::vcAccess:
+            {
+                CStProgramDecl* p = pSym->m_pDeclNode;
+                if( p )
+                {
+                    pvecOut = &p->m_vecAccessVars;
+                    break;
+                }
+                // fall through
+            }
         default:
             {
                 pvecOut = &pfb->m_vecVariables;
                 break;
             }
+        }
+
+        if( pvecOut == nullptr )
+        {
+            ret = -EFAULT;
+            break;
         }
 
         size_t nStart = pvecOut->size();
@@ -2264,7 +2283,7 @@ gint32 GetPouMemberType(
 
 // resolve m_strExtends once and cache the base node
 gint32 ResolveFbBaseType( CStParseContext* pCtx,
-    CStFunctionBlockDecl* pfb )
+    CStClassDecl* pfb )
 {
     if( !pfb->m_pBaseType.IsEmpty() )
         return 0;
@@ -2297,9 +2316,12 @@ gint32 ResolveFbBaseType( CStParseContext* pCtx,
     return 0;
 }
 
-gint32 LookupPouMember( CStParseContext* pCtx,
-    CStTypeDeclNode* pType, const stdstr& strName,
-    ObjPtr& pMemberType, std::set< CStTypeDeclNode* >& visited )
+gint32 LookupPouMember(
+    CStParseContext* pCtx,
+    CStTypeDeclNode* pType,
+    const stdstr& strName,
+    ObjPtr& pMemberType,
+    std::set< CStTypeDeclNode* >& visited )
 {
     if( pType == nullptr )
         return -ENOENT;
@@ -2431,19 +2453,9 @@ bool CStPouDeclNode::IsSymbolResolved() const
         if( !bRet )
             break;
 
-        for( auto& elem : m_vecStatements )
-        {
-            CStStmtNode* p = elem;
-            if( p == nullptr )
-                continue;
-            
-            if( p != nullptr &&
-                !p->IsSymbolResolved() )
-            {
-                bRet = false;
-                break;
-            }
-        }
+        CStStmtListNode* pStmtList = m_pStmtList;
+        if( pStmtList )
+            bRet = pStmtList->IsSymbolResolved();
         if( !bRet )
             break;
 
@@ -2455,19 +2467,21 @@ gint32 CStPouDeclNode::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 { return ERROR_NOT_IMPL; }
 
-gint32 CStFunctionBlockDecl::LookupMember(
+gint32 CStClassDecl::LookupMember(
     CStParseContext* pCtx,
-    const stdstr& strName, ObjPtr& pMemberType )
+    const stdstr& strName,
+    ObjPtr& pMemberType )
 {
     pMemberType.Clear();
     if( pCtx == nullptr )
         return -EINVAL;
     std::set< CStTypeDeclNode* > visited;
     return LookupPouMember(
-        pCtx, this, strName, pMemberType, visited );
+        pCtx, this, strName,
+        pMemberType, visited );
 }
 
-bool CStFunctionBlockDecl::IsSymbolResolved() const
+bool CStClassDecl::IsSymbolResolved() const
 {
     // the FB declaration is usable once its symbol and POU
     // scope are linked; base and member types are resolved on
@@ -2487,23 +2501,102 @@ bool CStFunctionBlockDecl::IsSymbolResolved() const
             m_pBaseType.IsEmpty() ) 
             break;
 
-        bool bEmpty;
+        CStPouDeclNode* pBase = m_pBaseType;
+        if( pBase == nullptr )
+            break;
+
+        if( !pBase->IsSymbolResolved() )
+            break;
+
+        bool bResolved = true;
         for( auto& elem : m_mapImplements )
         {
             if( elem.second == nullptr )
             {
-                bEmpty = true;
+                bResolved = false;
+                break;
+            }
+            CStPouDeclNode* pIf = elem.second;
+            if( pIf == nullptr )
+            {
+                bResolved = false;
+                break;
+            }
+            if( !pIf->IsSymbolResolved() )
+            {
+                bResolved = false;
                 break;
             }
         }
-        if( bEmpty )
+        if( !bResolved )
+            break;
+
+        for( auto& elem : m_vecLocalVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            bResolved = pvar->IsSymbolResolved();
+            if( !bResolved )
+                break;
+        }
+        if( !bResolved )
+            break;
+
+        for( auto& elem : m_vecTempVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            bResolved = pvar->IsSymbolResolved();
+            if( !bResolved )
+                break;
+        }
+        if( !bResolved )
+            break;
+
+        for( auto& elem : m_vecExternalVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            bResolved = pvar->IsSymbolResolved();
+            if( !bResolved )
+                break;
+        }
+        if( !bResolved )
+            break;
+
+        for( auto& elem : m_vecMethods )
+        {
+            CStPouDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            bResolved = pvar->IsSymbolResolved();
+            if( !bResolved )
+                break;
+        }
+
+        if( !bResolved )
+            break;
+
+        for( auto& elem : m_vecProperties )
+        {
+            CStPouDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            bResolved = pvar->IsSymbolResolved();
+            if( !bResolved )
+                break;
+        }
+        if( !bResolved )
             break;
 
     }while( 0 );
     return bret;
 }
 
-gint32 CStFunctionBlockDecl::ResolveSymbol(
+gint32 CStClassDecl::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
     gint32 ret = 0;
@@ -2511,6 +2604,59 @@ gint32 CStFunctionBlockDecl::ResolveSymbol(
 
     }while( 0 );
     return ret;
+}
+
+bool CStFunctionBlockDecl::IsSymbolResolved() const
+{
+    if( !super::IsSymbolResolved() )
+        return false;
+    bool bResolved = true;
+    do{
+        for( auto& elem : m_vecInputVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            bResolved = pvar->IsSymbolResolved();
+            if( !bResolved )
+                break;
+        }
+        if( !bResolved )
+            break;
+
+        for( auto& elem : m_vecOutputVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            bResolved = pvar->IsSymbolResolved();
+            if( !bResolved )
+                break;
+        }
+        if( !bResolved )
+            break;
+
+        for( auto& elem : m_vecInOutVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            bResolved = pvar->IsSymbolResolved();
+            if( !bResolved )
+                break;
+        }
+        if( !bResolved )
+            break;
+
+        CStStmtListNode* pStmtList = m_pStmtList;
+        if( pStmtList != nullptr )
+            bResolved = pStmtList->IsSymbolResolved();
+        if( !bResolved )
+            break;
+
+    }while( 0 );
+
+    return bResolved;
 }
 
 bool CStSubrangeTypeDeclNode::IsSymbolResolved() const
@@ -2601,6 +2747,31 @@ std::string CStStmtListNode::GetNodeInfo() const
     return oss.str();
 }
 
+bool CStStmtListNode::IsSymbolResolved() const
+{
+    for( auto& elem : m_vecStatements )
+    {
+        CStStmtNode* pstmt = elem;
+        if( !pstmt->IsSymbolResolved() )
+            return false;
+    }
+    return true;
+}
+
+gint32 CStStmtListNode::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{
+    gint32 ret = 0;
+    for( auto& elem : m_vecStatements )
+    {
+        gint32 iRet = 0;
+        CStStmtNode* pstmt = elem;
+        iRet = pstmt->ResolveSymbol( pctx, iKind );
+        if( ERROR( iRet ) )
+            ret = iRet;
+    }
+    return ret;
+}
 // ========================================================================
 // CStIfBranchListNode Implementation
 // ========================================================================
@@ -3228,9 +3399,10 @@ IMPL_GETNODEINFO( CStPragmaStmt )
 // POU declaration nodes
 IMPL_GETNODEINFO( CStPouDeclNode )
 IMPL_GETNODEINFO( CStProgramDecl )
-IMPL_GETNODEINFO( CStFunctionBlockDecl )
+IMPL_GETNODEINFO( CStClassDecl )
 IMPL_GETNODEINFO( CStFunctionDecl )
 IMPL_GETNODEINFO( CStMethodDecl )
+IMPL_GETNODEINFO( CStPropertyDecl )
 
 // Other declaration nodes
 IMPL_GETNODEINFO( CStNamespaceDecl )

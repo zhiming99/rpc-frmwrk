@@ -96,6 +96,8 @@ typedef enum
     DECL_CLSID( CStFunctionBlockDecl ),
     DECL_CLSID( CStFunctionDecl ),
     DECL_CLSID( CStMethodDecl ),
+    DECL_CLSID( CStClassDecl ),
+    DECL_CLSID( CStPropertyDecl ),
 
     // AST Other Declaration Nodes
     DECL_CLSID( CStNamespaceDecl ),
