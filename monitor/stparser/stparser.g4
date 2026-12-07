@@ -3369,12 +3369,7 @@ class_var_decls
     ;
 
 class_method_or_property_list
-    : class_method_or_property+
-    ;
-
-class_method_or_property
-    : method_decl
-    | property_decl
+    : ( method_decl | property_decl )+
     ;
 
 // ============================================================
@@ -3846,6 +3841,21 @@ method_decl returns [ ObjPtr pDecl ]
             pmd->m_eAccessType =
                 ( enumVarAccessType )$asp.iAcc;
 
+        if( !$dta.pDataInfo.IsEmpty() )
+        {
+            ObjPtr pTypeNode;
+            gint32 ret = type_decl::BuildStTypeNode(
+                $dta.pDataInfo,
+                pTypeNode, pCtx ); 
+            if( SUCCEEDED( ret ) )
+                pmd->m_pReturnType = pTypeNode;
+            else if( ERROR( ret ) )
+            {
+                pCtx->LogError( $dta.start,
+                    "Error: unexpected error '%s'(%d)",
+                    $dta.ctx->getText(), ret );
+            }
+        }
         pmd->m_bOverride = $ovr.bOverride;
 
         auto pSym = ost.DeclareScopeOwner(
