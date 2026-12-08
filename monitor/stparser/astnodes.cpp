@@ -2366,29 +2366,41 @@ gint32 LookupPouMember(
         }
 
         // 3. the implemented interfaces
+        auto& ost = pCtx->m_oSymTab;
+
+        CStScope* pScope = nullptr;
+        if( pfb->m_pSymbol != nullptr )
+            pScope = pfb->m_pSymbol->m_pScope;
+        if( pScope == nullptr )
+            pScope = ost.GetCurrentScope();
+
         for( auto& elem : pfb->m_mapImplements )
         {
+            SymPtr pIfSym;
             auto& strIf = elem.first;
-            
-            auto& ost = pCtx->m_oSymTab;
-            std::vector< stdstr > vecComps =
-                ost.BreakdownQualified( strIf );
-            if( vecComps.empty() )
-                continue;
-            CStScope* pScope = nullptr;
-            if( pfb->m_pSymbol != nullptr )
-                pScope = pfb->m_pSymbol->m_pScope;
-            if( pScope == nullptr )
-                pScope = ost.GetCurrentScope();
+            if( elem.second == nullptr )
+            {
+                std::vector< stdstr > vecComps =
+                    ost.BreakdownQualified( strIf );
+                if( vecComps.empty() )
+                    continue;
+                gint32 ret = ResolveTypeRef( pCtx, vecComps,
+                    symInterface, pScope, pIfSym );
+                if( ERROR( ret ) || pIfSym.IsEmpty() ||
+                    pIfSym->m_pDefScope == nullptr )
+                    return -ENOENT;   // interface not built yet
+                CStInterfaceDecl* pIf =
+                    pIfSym->m_pDeclNode;
+                if( pIf != nullptr )
+                    elem.second = pIf;
+            }
+            else
+            {
+                auto pIf = elem.second;
+                pIfSym = pIf->m_pSymbol;
+            }
 
-            SymPtr pIf;
-            gint32 ret = ResolveTypeRef( pCtx, vecComps,
-                symInterface, pScope, pIf );
-            if( ERROR( ret ) || pIf.IsEmpty() ||
-                pIf->m_pDefScope == nullptr )
-                return -ENOENT;   // interface not built yet
-
-            SymPtr pMember = pIf->m_pDefScope->
+            SymPtr pMember = pIfSym->m_pDefScope->
                 LookupLocal( strName );
             if( !pMember.IsEmpty() )
                 return GetPouMemberType(
@@ -2483,10 +2495,11 @@ gint32 CStClassDecl::LookupMember(
 
 bool CStClassDecl::IsSymbolResolved() const
 {
-    // the FB declaration is usable once its symbol and POU
-    // scope are linked; base and member types are resolved on
-    // demand by LookupMember.  A node that is being resolved or
-    // turned out cyclic is never reported as resolved.
+    // the class declaration is usable once its symbol and
+    // POU scope are linked; base and member types are
+    // resolved on demand by LookupMember.  A node that
+    // is being resolved or turned out cyclic is never
+    // reported as resolved.
     bool bret = false;
     do{
         if( m_iState == tsInProgress ||
@@ -2599,10 +2612,146 @@ bool CStClassDecl::IsSymbolResolved() const
 gint32 CStClassDecl::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
-    gint32 ret = 0;
+    gint32 ret = BeginResolve();
+    if( ERROR( ret ) )
+        return ret;
+    if( ret == 1 )
+        return 0;
+
+    std::vector< gint32 > vecErrors;
+    auto pCtx = reinterpret_cast
+        < CStParseContext* >( pctx);
+    auto& ost = pCtx->m_oSymTab;
     do{
+        if( m_pSymbol == nullptr ||
+            m_pSymbol->m_pDefScope == nullptr )
+            break;
+
+        if( !m_strExtends.empty() &&
+            m_pBaseType.IsEmpty() ) 
+            break;
+
+        CStPouDeclNode* pBase = m_pBaseType;
+        if( pBase == nullptr )
+            break;
+
+        gint32 iRet = pBase->ResolveSymbol(
+            pctx, iKind );
+        if( ERROR( iRet ) )
+            vecErrors.push_back( iRet );
+
+        auto pScope = ost.GetCurrentScope();
+        for( auto& elem : m_mapImplements )
+        {
+            if( elem.second == nullptr )
+            {
+                std::vector< stdstr > vecComps =
+                    ost.BreakdownQualified( elem.first );
+                if( vecComps.empty() )
+                    continue;
+                SymPtr pIfSym;
+                gint32 ret = ResolveTypeRef(
+                    pCtx, vecComps, symInterface,
+                    pScope, pIfSym );
+                if( ERROR( ret ) || pIfSym.IsEmpty() ||
+                    pIfSym->m_pDefScope == nullptr )
+                {
+                    vecErrors.push_back( -ENOENT );
+                    continue;
+                }
+                CStInterfaceDecl* pIf =
+                    pIfSym->m_pDeclNode;
+                if( pIf == nullptr )
+                {
+                    vecErrors.push_back( -EFAULT );
+                    continue;
+                }
+                else
+                {
+                    elem.second = pIf;
+                }
+            }
+            if( elem.second != nullptr )
+            {
+                auto pIf = elem.second;
+                iRet = pIf->ResolveSymbol(
+                    pctx, iKind );
+                if( ERROR( iRet ) )
+                    vecErrors.push_back( iRet );
+            }
+        }
+
+        for( auto& elem : m_vecLocalVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            iRet = pvar->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
+
+        for( auto& elem : m_vecTempVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            iRet = pvar->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
+
+        for( auto& elem : m_vecExternalVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            iRet = pvar->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
+
+        for( auto& elem : m_vecMethods )
+        {
+            CStPouDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            iRet = pvar->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
+
+        for( auto& elem : m_vecProperties )
+        {
+            CStPouDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            iRet = pvar->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
 
     }while( 0 );
+    if( vecErrors.empty() )
+        ret = 0;
+    else 
+    {
+        ret = -ENOENT;
+        for( auto i : vecErrors )
+        {
+            if( i != -ENOENT )
+            {
+                ret = i;
+                break;
+            }
+        }
+    }
+    EndResolve( ret );
     return ret;
 }
 
@@ -2657,6 +2806,93 @@ bool CStFunctionBlockDecl::IsSymbolResolved() const
     }while( 0 );
 
     return bResolved;
+}
+
+gint32 CStFunctionBlockDecl::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{
+    gint32 ret = super::ResolveSymbol(
+        pctx, iKind );
+    if( ERROR( ret ) && ret != -ENOENT )
+        return ret;
+
+    ret = BeginResolve();
+    if( ERROR( ret ) )
+        return ret;
+    if( ret == 1 )
+        return 0;
+
+    std::vector< gint32 > vecErrors;
+    do{
+        gint32 iRet = 0;
+        for( auto& elem : m_vecInputVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            iRet = pvar->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
+
+        for( auto& elem : m_vecOutputVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            iRet = pvar->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
+
+        for( auto& elem : m_vecInOutVars )
+        {
+            CStVarDeclNode* pvar = elem;
+            if( pvar == nullptr )
+                continue;
+            iRet = pvar->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
+
+        CStStmtListNode* pStmtList = m_pStmtList;
+        if( pStmtList != nullptr )
+        {
+            iRet = pStmtList->ResolveSymbol(
+                pctx, iKind );
+            if( ERROR( iRet ) )
+                vecErrors.push_back( iRet );
+        }
+    }while( 0 );
+    if( vecErrors.empty() )
+        ret = 0;
+    else 
+    {
+        ret = -ENOENT;
+        for( auto i : vecErrors )
+        {
+            if( i != -ENOENT )
+            {
+                ret = i;
+                break;
+            }
+        }
+    }
+    EndResolve( ret );
+    return ret;
+}
+
+bool CStPropertyDecl::IsSymbolResolved() const
+{
+    return false;
+}
+
+bool CStMethodDecl::IsSymbolResolved() const
+{
+    return false;
 }
 
 bool CStSubrangeTypeDeclNode::IsSymbolResolved() const

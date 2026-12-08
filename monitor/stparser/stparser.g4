@@ -1165,8 +1165,9 @@ bool_type_name
 // Statements
 // ============================================================
 
-statement
-    : assignment_statement
+statement returns [ ObjPtr pStmt ]
+    : as=assignment_statement
+    {{ $pStmt = $as.pAssign; }}
     | assignment_attempt
     | selection_statement
     | iteration_statement
@@ -1174,7 +1175,15 @@ statement
     ;
 
 stmt_list returns [ ObjPtr pStmtList ]
-    : ( statement semicolons )*
+    : ( d+=statement semicolons )*
+    {
+        ObjVecPtr pStmtList( true );
+        std::vector< ObjPtr >& vecStmts =
+            ( *pStmtList )();
+        for( auto& elem : $d )
+            vecStmts.push_back( elem->pStmt );
+        $pStmtList = pStmtList;
+    }
     ;
 
 assignment_statement returns [ ObjPtr pAssign ]
@@ -1370,7 +1379,7 @@ fb_decl returns [ ObjPtr pDecl ]
           $pDecl = pObj;
       }}
       fb_var_decls*
-      method_or_property_list*
+      mpl=method_or_property_list?
       body=opt_fb_body
       TOK_END_FUNCTION_BLOCK
       {{
@@ -1387,24 +1396,38 @@ fb_decl returns [ ObjPtr pDecl ]
                       $TOK_FUNCTION_BLOCK,
                       $TOK_END_FUNCTION_BLOCK );
 
+              if( $mpl.ctx )
+              {
+                  auto& vecMeth = pfb->m_vecMethods;
+                  auto& vecProp = pfb->m_vecProperties;
+                  for( auto& elem : $mpl.vecMethods )
+                  {
+                      if( elem->GetClsid() ==
+                          clsid( CStMethodDecl ) )
+                          vecMeth.push_back( elem );
+                      else if( elem->GetClsid() ==
+                          clsid( CStPropertyDecl ) )
+                          vecProp.push_back( elem );
+                  }
+              }
               pfb->m_pStmtList = $body.pStmtList;
               gint32 ret = pfb->ResolveSymbol(
-                pCtx, symFunctionBlock );
+                  pCtx, symFunctionBlock );
               if( ret == -ENOENT )
               {
-                    ret = ost.AddUnsolved( $pDecl,
-                    ([]( ObjPtr& pObj, void* pctx )->gint32
-                    {
-                        gint32 ret = 0;
-                        auto pCtx = reinterpret_cast
-                            < CStParseContext* >( pctx );
-                        auto& ost = pCtx->m_oSymTab;
-                        auto pfb = ( CStFunctionBlockDecl* )pObj;
-                        auto pSym = pfb->m_pSymbol;
-                        if( pSym )
-                        {
-                            auto pScope = pSym->m_pDefScope;
-                            if( pScope )
+                  ret = ost.AddUnsolved( $pDecl,
+                  ([]( ObjPtr& pObj, void* pctx )->gint32
+                  {
+                      gint32 ret = 0;
+                      auto pCtx = reinterpret_cast
+                          < CStParseContext* >( pctx );
+                      auto& ost = pCtx->m_oSymTab;
+                       auto pfb = ( CStFunctionBlockDecl* )pObj;
+                       auto pSym = pfb->m_pSymbol;
+                       if( pSym )
+                       {
+                           auto pScope = pSym->m_pDefScope;
+                           if( pScope )
                             {
                                 ost.PushScope(
                                     ObjPtr( pScope ) );
@@ -1419,10 +1442,10 @@ fb_decl returns [ ObjPtr pDecl ]
                         }
                         return ret;
                     }));
-              }
-              ost.PopScope();
-          }
-      }}
+                }
+                ost.PopScope();
+            }
+        }}
     ;
 
 opt_fb_body returns [ ObjPtr pStmtList ]
@@ -1920,13 +1943,19 @@ access_spec returns [ gint32 iAcc ]
     { $iAcc = vaInternal; }
     ;
 
-method_or_property_list
-    : method_or_property+
+method_or_property_list returns [ std::vector< ObjPtr > vecMethods ]
+    : d+=method_or_property+
+    {{
+        for( auto& elem : $d )  
+            $vecMethods.push_back( elem->pDecl );
+    }}
     ;
 
-method_or_property
-    : method_decl
-    | property_decl
+method_or_property returns [ ObjPtr pDecl ]
+    : md=method_decl
+    { $pDecl = $md.pDecl; }
+    | pd=property_decl
+    { $pDecl = $pd.pDecl; }
     ;
 
 opt_data_type_access returns [ ObjPtr pDataInfo ]
@@ -2062,8 +2091,7 @@ func_var_decls_set
     ;
 
 func_body returns [ ObjPtr pStmtList ]
-    : /* empty */
-    | d=stmt_list
+    : d=stmt_list
     { $pStmtList = $d.pStmtList; }
 //  | ladder_diagram
 //  | fb_diagram
@@ -3398,11 +3426,11 @@ method_or_property_prototype
     ;
 
 method_prototype
-    : TOK_METHOD identifier opt_data_type_access io_var_decls* TOK_END_METHOD
+    : TOK_METHOD method_name opt_data_type_access io_var_decls* TOK_END_METHOD
     ;
 
 property_prototype
-    : setter_or_getter identifier TOK_COLON data_type_access TOK_END_PROPERTY
+    : setter_or_getter property_name TOK_COLON data_type_access TOK_END_PROPERTY
     ;
 
 // ============================================================
@@ -3845,8 +3873,7 @@ method_decl returns [ ObjPtr pDecl ]
         {
             ObjPtr pTypeNode;
             gint32 ret = type_decl::BuildStTypeNode(
-                $dta.pDataInfo,
-                pTypeNode, pCtx ); 
+                $dta.pDataInfo, pTypeNode, pCtx ); 
             if( SUCCEEDED( ret ) )
                 pmd->m_pReturnType = pTypeNode;
             else if( ERROR( ret ) )
@@ -3891,11 +3918,13 @@ method_decl returns [ ObjPtr pDecl ]
         {
             auto pSym = pmd->m_pSymbol;
             if( pSym != nullptr )
-                pSym->SetTokens(
-                    $TOK_METHOD, $TOK_END_METHOD );
+                pSym->SetTokens( $TOK_METHOD,
+                    $TOK_END_METHOD );
             pmd->m_pStmtList = $body.pStmtList;
             ost.PopScope();
         }
+        // NOTE: we do not resolve symbol here till the
+        // end of the declaration of method owner.
     }}
     ;
 
@@ -4234,15 +4263,88 @@ property_name:
     ;
 
 // Property decl
-property_decl
-    : sg=setter_or_getter as=access_spec?
-    fbm=opt_fb_modifier ov=opt_override
+property_decl returns [ ObjPtr pDecl ]
+    : sg=setter_or_getter asp=access_spec?
+    fbm=opt_fb_modifier ovr=opt_override
     name=property_name TOK_COLON dta=data_type_access
     {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        auto& ost = pCtx->m_oSymTab;
+
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStPropertyDecl ) );
+        auto ppd = ( CStPropertyDecl* )pObj;
+        std::string strName = $name.ctx->getText();
+        ppd->m_iTypeId = $sg.start->getType();
+        ppd->m_iDirectType = ppd->m_iTypeId;
+
+        if( $fbm.ctx != nullptr )
+            ppd->m_eModifier =
+                ( CStFunctionBlockDecl::enumModifier )
+                $fbm.iMod;
+        if( $asp.ctx )
+            ppd->m_eAccessType =
+                ( enumVarAccessType )$asp.iAcc;
+
+        if( !$dta.pDataInfo.IsEmpty() )
+        {
+            ObjPtr pTypeNode;
+            gint32 ret = type_decl::BuildStTypeNode(
+                $dta.pDataInfo, pTypeNode, pCtx ); 
+            if( SUCCEEDED( ret ) )
+                ppd->m_pReturnType = pTypeNode;
+            else if( ERROR( ret ) )
+            {
+                pCtx->LogError( $dta.start,
+                    "Error: unexpected error '%s'(%d)",
+                    $dta.ctx->getText(), ret );
+            }
+        }
+        ppd->m_bOverride = $ovr.bOverride;
+
+        auto pSym = ost.DeclareScopeOwner(
+            symProperty, scopePou,
+            strName, pObj );
+        if( pSym.IsEmpty() )
+        {
+            pCtx->LogError( $name.start,
+                "Error: '%s' already defined",
+                strName.c_str() );
+              // keep the members out of the
+              // enclosing scope
+            ost.PushScope( scopePou, strName );
+        }
+        else
+        {
+            pSym->SetTokens(
+                $sg.start, $name.stop );
+            ppd->m_pSymbol = pSym;
+        }
+        $pDecl = pObj;
     }}
     property_var_decl* 
-    func_body
+    body=func_body
     TOK_END_PROPERTY
+    {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        auto& ost = pCtx->m_oSymTab;
+        auto ppd = ( CStPropertyDecl* )$pDecl;
+        if( ppd != nullptr )
+        {
+            auto pSym = ppd->m_pSymbol;
+            if( pSym != nullptr )
+                pSym->SetTokens( $sg.start,
+                    $TOK_END_PROPERTY );
+            ppd->m_pStmtList = $body.pStmtList;
+            ost.PopScope();
+        }
+        // NOTE: we do not resolve symbol here till the
+        // end of the declaration of method owner.
+    }}
     ;
 
 // Real type name

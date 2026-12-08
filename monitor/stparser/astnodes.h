@@ -1848,32 +1848,36 @@ struct CStFunctionDecl : public CStPouDeclNode
 /**
  * @brief Method declaration within function block
  */
-struct CStMethodDecl : public CStPouDeclNode
+struct CStPropertyDecl : public CStPouDeclNode
 {
     typedef CStPouDeclNode super;
 
     enumVarAccessType m_eAccessType;
     bool m_bOverride = false;
 
-    CStMethodDecl() : super(),
+    CStPropertyDecl() : super(),
         m_eAccessType(vaPublic)
-    { SetClassId( clsid( CStMethodDecl ) ); }
-
-    virtual std::string GetNodeInfo() const override;
-};
-
-struct CStPropertyDecl : public CStPouDeclNode
-{
-    typedef CStPouDeclNode super;
-
-    enumVarAccessType m_eAccessType = vaPublic;
-    bool m_bOverride = false;
-    bool m_bGet = true;
-
-    CStPropertyDecl() : super()
     { SetClassId( clsid( CStPropertyDecl ) ); }
 
     virtual std::string GetNodeInfo() const override;
+    bool IsSymbolResolved() const override;
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override
+    { return ERROR_NOT_IMPL; }
+};
+
+struct CStMethodDecl : public CStPropertyDecl
+{
+    typedef CStPropertyDecl super;
+
+    CStMethodDecl() : super()
+    { SetClassId( clsid( CStMethodDecl ) ); }
+
+    virtual std::string GetNodeInfo() const override;
+    bool IsSymbolResolved() const override;
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override
+    { return ERROR_NOT_IMPL; }
 };
 
 struct CStFunctionBlockDecl : public CStClassDecl
@@ -1890,8 +1894,7 @@ struct CStFunctionBlockDecl : public CStClassDecl
     }
     bool IsSymbolResolved() const override;
     gint32 ResolveSymbol(
-        void* pctx, enumSymKind iKind ) override
-    { return ERROR_NOT_IMPL; }
+        void* pctx, enumSymKind iKind ) override;
 };
 // ============================================================================
 // Other Declaration Nodes
