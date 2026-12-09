@@ -176,8 +176,10 @@ ObjPtr BuildStValueRefNode( CStParseContext* pCtx, ObjPtr pRef,
 
 // Resolve one '.member' step against pCurType and return the
 // member's type node in pMemberType.
-static gint32 ResolveStMemberStep( CStParseContext* pCtx,
-    CStTypeDeclNode* pCurType, const std::string& strMember,
+static gint32 ResolveStMemberStep(
+    CStParseContext* pCtx,
+    CStTypeDeclNode* pCurType,
+    const std::string& strMember,
     CStTypeDeclNode*& pMemberType )
 {
     pMemberType = nullptr;
@@ -185,9 +187,9 @@ static gint32 ResolveStMemberStep( CStParseContext* pCtx,
         strMember.empty() )
         return -EINVAL;
 
-    // the search rules are type-specific: a struct has a fixed
-    // member set, an FB/class also searches its EXTENDS chain
-    // and implemented interfaces
+    // the search rules are type-specific: a struct has
+    // a fixed member set, an FB/class also searches
+    // its EXTENDS chain and implemented interfaces
     ObjPtr pType;
     gint32 ret = pCurType->LookupMember(
         pCtx, strMember, pType );
