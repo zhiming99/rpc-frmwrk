@@ -809,9 +809,11 @@ primary_expr returns [ ObjPtr pExpr ]
     | va=variable_access
     { $pExpr = $va.pExpr; }
 
-    | func_call
     | invocation
-    | ref_value
+    | func_call
+    { /* unreachable alternative */ }
+    | rv=ref_value
+    { $pExpr = $rv.pExpr; }
     | TOK_LPAREN ec=expression TOK_RPAREN
     {{
         $pExpr = $ec.pExpr;
@@ -3412,8 +3414,9 @@ interface_decl
       TOK_END_INTERFACE
     ;
 
-interface_extends_clause
-    : TOK_EXTENDS interface_name_list
+interface_extends_clause returns [ ObjPtr pNames ]
+    : TOK_EXTENDS inl=interface_name_list
+    { $pNames = $inl.pNames; }
     ;
 
 method_or_property_prototypes
