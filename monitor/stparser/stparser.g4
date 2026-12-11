@@ -3374,19 +3374,143 @@ class_type_name
     : identifier
     ;
 
-class_decl
-    : TOK_CLASS opt_internal class_modifier class_type_name
-      extends_clause?
-      implements_clause?
+class_decl returns [ ObjPtr pDecl ]
+    : TOK_CLASS intro=opt_internal
+      cm=class_modifier? name=class_type_name
+      udl=using_directive_list?
+      ec=extends_clause?
+      ic=implements_clause?
+      {{
+          auto pParser =
+              static_cast< CStParser* >( this );
+          auto pCtx = pParser->GetParseContext();
+          auto& ost = pCtx->m_oSymTab;
+
+          ObjPtr pObj;
+          pObj.NewObj( clsid( CStClassDecl ) );
+          auto pCls = ( CStClassDecl* )pObj;
+          std::string strName = $name.ctx->getText();
+          pCls->m_iTypeId = stparser::TOK_CLASS;
+          pCls->m_iDirectType = stparser::TOK_CLASS;
+          pCls->m_bInternal =
+              ( $intro.ctx->TOK_INTERNAL() != nullptr );
+          if( $cm.ctx != nullptr )
+              pCls->m_eModifier =
+                  ( CStFunctionBlockDecl::enumModifier )
+                  $cm.iMod;
+          if( $ec.ctx != nullptr )
+              pCls->m_strExtends = $ec.strBase;
+          if( $ic.ctx != nullptr &&
+              !$ic.pNames.IsEmpty() )
+          {
+              StrVecPtr pNames( $ic.pNames );
+              if( !pNames.IsEmpty() )
+              {
+                  for( auto& elem : ( *pNames )() )
+                      pCls->m_mapImplements.insert(
+                          { elem, nullptr } );
+              }
+          }
+
+          USINGS_ARR vecUsings;
+          if( $udl.ctx != nullptr )
+              vecUsings = $udl.vecUsings;
+          pCls->m_vecUsings = vecUsings;
+
+          // declare the FB before its members are parsed, so
+          // THIS/SUPER and forward references can bind while
+          // the POU scope is current
+          auto pSym = ost.DeclareScopeOwner(
+              symClass, scopePou, strName,
+              pObj, vecUsings );
+          if( pSym.IsEmpty() )
+          {
+              pCtx->LogError( $name.start,
+                  "Error: '%s' already defined",
+                  strName.c_str() );
+              // keep the members out of the enclosing scope
+              ost.PushScope( scopePou, strName );
+          }
+          else
+          {
+              pSym->SetTokens($TOK_CLASS, $name.stop);
+              pCls->m_pSymbol = pSym;
+          }
+          $pDecl = pObj;
+      }}
       class_var_decls_list?
-      class_method_or_property_list?
+      mpl=method_or_property_list?
       TOK_END_CLASS
+      {{
+          auto pParser =
+              static_cast< CStParser* >( this );
+          auto pCtx = pParser->GetParseContext();
+          auto& ost = pCtx->m_oSymTab;
+          auto pCls = ( CStClassDecl* )$pDecl;
+          if( pCls != nullptr )
+          {
+              auto pSym = pCls->m_pSymbol;
+              if( pSym != nullptr )
+                  pSym->SetTokens(
+                      $TOK_CLASS,
+                      $TOK_END_CLASS );
+
+              if( $mpl.ctx )
+              {
+                  auto& vecMeth = pCls->m_vecMethods;
+                  auto& vecProp = pCls->m_vecProperties;
+                  for( auto& elem : $mpl.vecMethods )
+                  {
+                      if( elem->GetClsid() ==
+                          clsid( CStMethodDecl ) )
+                          vecMeth.push_back( elem );
+                      else if( elem->GetClsid() ==
+                          clsid( CStPropertyDecl ) )
+                          vecProp.push_back( elem );
+                  }
+              }
+              gint32 ret = pCls->ResolveSymbol(
+                  pCtx, symClass );
+              if( ret == -ENOENT )
+              {
+                  ret = ost.AddUnsolved( $pDecl,
+                  ([]( ObjPtr& pObj, void* pctx )->gint32
+                  {
+                      gint32 ret = 0;
+                      auto pCtx = reinterpret_cast
+                          < CStParseContext* >( pctx );
+                      auto& ost = pCtx->m_oSymTab;
+                       auto pCls = ( CStClassDecl* )pObj;
+                       auto pSym = pCls->m_pSymbol;
+                       if( pSym )
+                       {
+                           auto pScope = pSym->m_pDefScope;
+                           if( pScope )
+                            {
+                                ost.PushScope(
+                                    ObjPtr( pScope ) );
+                                ret = pCls->ResolveSymbol(
+                                    pctx, symClass );
+                                ost.PopScope();
+                            }
+                        }
+                        else
+                        {
+                            ret = -EFAULT;
+                        }
+                        return ret;
+                    }));
+                }
+                ost.PopScope();
+            }
+        }}
     ;
 
-class_modifier
-    : /* empty */
-    | TOK_ABSTRACT
+class_modifier returns [ gint32 iMod ]
+    : TOK_ABSTRACT
+    { $iMod = CStFunctionBlockDecl::fbmAbstract; }
     | TOK_FINAL
+    { $iMod = CStFunctionBlockDecl::fbmFinal; }
     ;
 
 class_var_decls_list
@@ -3406,20 +3530,133 @@ class_method_or_property_list
 // Interface Declaration
 // ============================================================
 
-interface_decl
-    : TOK_INTERFACE opt_internal identifier
-      using_directive_list?
-      interface_extends_clause?
-      method_or_property_prototypes?
+interface_decl returns [ ObjPtr pDecl ]
+    : TOK_INTERFACE intro=opt_internal name=identifier
+      udl=using_directive_list?
+      ec=interface_extends_clause?
+      {{
+          auto pParser =
+              static_cast< CStParser* >( this );
+          auto pCtx = pParser->GetParseContext();
+          auto& ost = pCtx->m_oSymTab;
+
+          ObjPtr pObj;
+          pObj.NewObj( clsid( CStInterfaceDecl ) );
+          auto pIf = ( CStInterfaceDecl* )pObj;
+          std::string strName = $name.ctx->getText();
+          pIf->m_iTypeId = stparser::TOK_CLASS;
+          pIf->m_iDirectType = stparser::TOK_CLASS;
+          pIf->m_bInternal =
+              ( $intro.ctx->TOK_INTERNAL() != nullptr );
+
+          if( $ec.ctx != nullptr )
+          {
+              StrVecPtr pvecNames( $ec.pNames );
+              auto& vecNames = ( *pvecNames )();
+              for( auto& elem : vecNames )
+                  pIf->m_mapExtends.insert(
+                      { elem.first, nullptr } );
+          }
+
+          USINGS_ARR vecUsings;
+          if( $udl.ctx != nullptr )
+              vecUsings = $udl.vecUsings;
+          pIf->m_vecUsings = vecUsings;
+
+          // declare the FB before its members are parsed, so
+          // THIS/SUPER and forward references can bind while
+          // the POU scope is current
+          auto pSym = ost.DeclareScopeOwner(
+              symInterface, scopePou, strName,
+              pObj, vecUsings );
+          if( pSym.IsEmpty() )
+          {
+              pCtx->LogError( $name.start,
+                  "Error: '%s' already defined",
+                  strName.c_str() );
+              // keep the members out of the enclosing scope
+              ost.PushScope( scopePou, strName );
+          }
+          else
+          {
+              pSym->SetTokens($TOK_INTERFACE, $name.stop);
+              pIf->m_pSymbol = pSym;
+          }
+          $pDecl = pObj;
+      }}
+      mpl=method_or_property_prototypes?
       TOK_END_INTERFACE
-    ;
+      {{
+          auto pParser =
+              static_cast< CStParser* >( this );
+          auto pCtx = pParser->GetParseContext();
+          auto& ost = pCtx->m_oSymTab;
+          auto pIf = ( CStInterfaceDecl* )$pDecl;
+          if( pIf != nullptr )
+          {
+              auto pSym = pIf->m_pSymbol;
+              if( pSym != nullptr )
+                  pSym->SetTokens(
+                      $TOK_INTERFACE,
+                      $TOK_END_INTERFACE );
+
+              if( $mpl.ctx )
+              {
+                  auto& vecMeth = pIf->m_vecMethods;
+                  auto& vecProp = pIf->m_vecProperties;
+                  for( auto& elem : $mpl.vecMethods )
+                  {
+                      if( elem->GetClsid() ==
+                          clsid( CStMethodPrototype ) )
+                          vecMeth.push_back( elem );
+                      else if( elem->GetClsid() ==
+                          clsid( CStPropertyPrototype ) )
+                          vecProp.push_back( elem );
+                  }
+              }
+              gint32 ret = pIf->ResolveSymbol(
+                  pCtx, symInterface );
+              if( ret == -ENOENT )
+              {
+                  ret = ost.AddUnsolved( $pDecl,
+                  ([]( ObjPtr& pObj, void* pctx )->gint32
+                  {
+                      gint32 ret = 0;
+                      auto pCtx = reinterpret_cast
+                          < CStParseContext* >( pctx );
+                      auto& ost = pCtx->m_oSymTab;
+                      auto pIf = ( CStInterfaceDecl* )pObj;
+                      auto pSym = pIf->m_pSymbol;
+                      if( pSym )
+                      {
+                          auto pScope = pSym->m_pDefScope;
+                          if( pScope )
+                           {
+                               ost.PushScope(
+                                   ObjPtr( pScope ) );
+                               ret = pIf->ResolveSymbol(
+                                   pctx, symClass );
+                               ost.PopScope();
+                           }
+                       }
+                       else
+                       {
+                           ret = -EFAULT;
+                       }
+                       return ret;
+                   }));
+                }
+                ost.PopScope();
+            }
+        }}
+        ;
 
 interface_extends_clause returns [ ObjPtr pNames ]
     : TOK_EXTENDS inl=interface_name_list
     { $pNames = $inl.pNames; }
     ;
 
-method_or_property_prototypes
+method_or_property_prototypes returns [ std::vector< ObjPtr > vecMethods ]
     : method_or_property_prototype+
     ;
 
