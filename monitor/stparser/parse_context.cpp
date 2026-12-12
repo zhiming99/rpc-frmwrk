@@ -1511,9 +1511,10 @@ static enumRefMatch ResolvePathInScope(
         {
             if( pOut->m_strName != strName )
                 continue;
-            // an intermediate namespace component is part of the
-            // path, not the target: it does not have to match
-            // the requested kind mask
+            // an intermediate namespace component is
+            // part of the path, not the target: it
+            // does not have to match the requested
+            // kind mask
             bool bPathComp = !bLast &&
                 pOut->m_eKind == symNamespace &&
                 pOut->m_pDefScope != nullptr;
@@ -1533,7 +1534,8 @@ static enumRefMatch ResolvePathInScope(
         if( pFound == nullptr )
         {
             // the prefix bound in this scope, but this
-            // component is not a declaration: it is a member
+            // component is not a declaration: it is a
+            // member
             if( pSym.IsEmpty() )
                 return refMatchNone;
             iOffset = ( gint32 )i;
@@ -1546,8 +1548,8 @@ static enumRefMatch ResolvePathInScope(
 
         if( pFound->m_pDefScope == nullptr )
         {
-            // a value-like symbol: the remaining components
-            // are members of its type
+            // a value-like symbol: the remaining
+            // components are members of its type
             iOffset = ( gint32 )( i + 1 );
             return refMatchPartial;
         }
@@ -1561,13 +1563,15 @@ static enumRefMatch ResolvePathInScope(
 // class, or an empty ScopePtr when the statement is not inside
 // one. 'THIS' and 'SUPER' are only defined there; method and
 // block scopes in between are skipped.
-static ScopePtr FindStMemberScope( ScopePtr pScope )
+static ScopePtr FindStMemberScope(
+    ScopePtr pScope )
 {
     while( !pScope.IsEmpty() )
     {
         if( !pScope->m_pSymbol.IsEmpty() )
         {
-            enumSymKind eKind = pScope->m_pSymbol->m_eKind;
+            enumSymKind eKind =
+                pScope->m_pSymbol->m_eKind;
             if( eKind == symFunctionBlock ||
                 eKind == symClass )
                 return pScope;
@@ -1601,9 +1605,9 @@ gint32 ResolveSymbolicRef(
         ScopePtr pGlobal = ost.GetGlobalScope();
         if( pGlobal.IsEmpty() )
             return -ENOENT;
-        enumRefMatch eMatch = ResolvePathInScope(
-            ost, vecNames, uStart, pGlobal, pSym, iOffset,
-            eKind );
+        auto eMatch = ResolvePathInScope(
+            ost, vecNames, uStart, pGlobal,
+            pSym, iOffset, eKind );
         // refMatchPartial leaves the last matched symbol and
         // the first unresolved component in pSym/iOffset
         if( eMatch == refMatchFull )
@@ -1670,11 +1674,13 @@ gint32 ResolveSymbolicRef(
         bool bHasDecl = false;
         SymPtr pBase;
         if( !pUnit->m_pDeclNode.IsEmpty() &&
+            ( pUnit->m_pDeclNode->GetClsid() ==
+                clsid( CStFunctionBlockDecl ) ||
             pUnit->m_pDeclNode->GetClsid() ==
-                clsid( CStFunctionBlockDecl ) )
+                clsid( CStClassDecl ) ) )
         {
             bHasDecl = true;
-            CStFunctionBlockDecl* pFb = pUnit->m_pDeclNode;
+            CStClassDecl* pFb = pUnit->m_pDeclNode;
             if( pFb != nullptr )
             {
                 strBase = pFb->m_strExtends;
@@ -1707,8 +1713,9 @@ gint32 ResolveSymbolicRef(
             if( vecBase.empty() )
                 return -ENOENT;
 
-            gint32 ret = ResolveTypeRef( pCtx, vecBase,
-                symUnknown, pThisScope->m_pParent, pBase );
+            gint32 ret = ResolveTypeRef(
+                pCtx, vecBase, symUnknown,
+                pThisScope->m_pParent, pBase );
             if( ERROR( ret ) || pBase.IsEmpty() ||
                 pBase->m_pDefScope == nullptr )
                 return -ENOENT;

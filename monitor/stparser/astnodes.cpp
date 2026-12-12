@@ -2253,8 +2253,10 @@ gint32 GetPouMemberType(
     pType.Clear();
     if( pMember.IsEmpty() )
         return -EINVAL;
+
+    // methods/properties use another path
     if( pMember->m_eKind != symVariable )
-        return -EINVAL;   // methods/properties use another path
+        return -EINVAL;   
     CStVarDeclNode* pv = pMember->m_pDeclNode;
     if( pv == nullptr || pv->m_pType.IsEmpty() )
         return -ENOENT;
@@ -2271,6 +2273,7 @@ gint32 GetPouMemberType(
     {
     case CStVarDeclNode::vcInput:
     case CStVarDeclNode::vcOutput:
+    case CStVarDeclNode::vcLocal:
     case CStVarDeclNode::vcInOut:
         break;
     default:
@@ -2282,8 +2285,9 @@ gint32 GetPouMemberType(
 }
 
 // resolve m_strExtends once and cache the base node
-gint32 ResolveFbBaseType( CStParseContext* pCtx,
-    CStClassDecl* pfb )
+gint32 ResolvePouBaseType(
+    CStParseContext* pCtx,
+    CStPouDeclNode* pfb )
 {
     if( !pfb->m_pBaseType.IsEmpty() )
         return 0;
@@ -2304,19 +2308,28 @@ gint32 ResolveFbBaseType( CStParseContext* pCtx,
         pScope = ost.GetCurrentScope();
 
     SymPtr pBase;
-    gint32 ret = ResolveTypeRef( pCtx, vecComps,
-        ( enumSymKind )( symFunctionBlock | symClass ),
-        pScope, pBase );
+    constexpr auto iKind = ( enumSymKind ) (
+        symFunctionBlock | symClass | symInterface );
+    gint32 ret = ResolveTypeRef( pCtx,
+        vecComps, iKind, pScope, pBase );
     if( ERROR( ret ) )
         return ret;
+
     if( pBase.IsEmpty() || pBase->m_pDeclNode.IsEmpty() )
         return -ENOENT;
 
+    if( pfb->GetClsid() !=
+        pBase->m_pDeclNode->GetClsid() )
+    {
+        // the type to extend does not match that of
+        // the pfb's
+        return -EINVAL;
+    }
     pfb->m_pBaseType = pBase->m_pDeclNode;
     return 0;
 }
 
-gint32 LookupPouMember(
+gint32 LookupClassMember(
     CStParseContext* pCtx,
     CStTypeDeclNode* pType,
     const stdstr& strName,
@@ -2329,9 +2342,11 @@ gint32 LookupPouMember(
         return -ELOOP;   // an EXTENDS cycle
 
     if( pType->GetClsid() ==
-        clsid( CStFunctionBlockDecl ) )
+        clsid( CStFunctionBlockDecl ) ||
+        pType->GetClsid() ==
+        clsid( CStClassDecl )  )
     {
-        auto pfb = ( CStFunctionBlockDecl* )pType;
+        auto pfb = ( CStClassDecl* )pType;
 
         // 1. the FB's own members
         if( pfb->m_pSymbol != nullptr &&
@@ -2348,12 +2363,12 @@ gint32 LookupPouMember(
         // the base one, so this search runs second
         if( !pfb->m_strExtends.empty() )
         {
-            gint32 ret = ResolveFbBaseType( pCtx, pfb );
+            gint32 ret = ResolvePouBaseType( pCtx, pfb );
             if( ERROR( ret ) )
                 return ret;
             if( !pfb->m_pBaseType.IsEmpty() )
             {
-                ret = LookupPouMember( pCtx,
+                ret = LookupClassMember( pCtx,
                     ( CStTypeDeclNode* )pfb->m_pBaseType,
                     strName, pMemberType, visited );
                 // -EINVAL means the base is complete and
@@ -2364,8 +2379,59 @@ gint32 LookupPouMember(
                     return ret;
             }
         }
+    }
 
-        // 3. the implemented interfaces
+    return -EINVAL;
+}
+
+gint32 LookupIfMember(
+    CStParseContext* pCtx,
+    CStTypeDeclNode* pType,
+    const stdstr& strName,
+    ObjPtr& pMemberType,
+    std::set< CStTypeDeclNode* >& visited )
+{
+    if( pType == nullptr )
+        return -ENOENT;
+    if( !visited.insert( pType ).second )
+        return -ELOOP;   // an EXTENDS cycle
+
+    gint32 ret = 0;
+    do{
+        auto pfb = ( CStInterfaceDecl* )pType;
+
+        // 1. the interface's own members
+        if( pfb->m_pSymbol != nullptr &&
+            pfb->m_pSymbol->m_pDefScope != nullptr )
+        {
+            SymPtr pMember = pfb->m_pSymbol->
+                m_pDefScope->LookupLocal( strName );
+            if( !pMember.IsEmpty() )
+            {
+                if( pMember->m_eKind != symProperty )
+                {
+                    ret = -ENOENT;
+                    break;
+                }
+                CStPouDeclNode* pm = pMember->m_pDeclNode;
+                if( pm && pm->m_pReturnType.IsEmpty() )
+                {
+                    ret = -EFAULT;
+                    break;
+                }
+                else if( pm )
+                {
+                    pMemberType = pm->m_pReturnType;
+                    return 0;
+                }
+                else
+                {
+                    return -EFAULT;
+                }
+            }
+        }
+
+        // 2. the extended interfaces
         auto& ost = pCtx->m_oSymTab;
 
         CStScope* pScope = nullptr;
@@ -2374,40 +2440,43 @@ gint32 LookupPouMember(
         if( pScope == nullptr )
             pScope = ost.GetCurrentScope();
 
-        for( auto& elem : pfb->m_mapImplements )
+        for( auto& elem : pfb->m_mapExtends )
         {
             SymPtr pIfSym;
             auto& strIf = elem.first;
-            if( elem.second == nullptr )
+            CStInterfaceDecl* pIf;
+            if( !elem.second.IsEmpty() )
             {
                 std::vector< stdstr > vecComps =
                     ost.BreakdownQualified( strIf );
                 if( vecComps.empty() )
                     continue;
-                gint32 ret = ResolveTypeRef( pCtx, vecComps,
-                    symInterface, pScope, pIfSym );
+                gint32 ret = ResolveTypeRef(
+                    pCtx, vecComps, symInterface,
+                    pScope, pIfSym );
                 if( ERROR( ret ) || pIfSym.IsEmpty() ||
                     pIfSym->m_pDefScope == nullptr )
                     return -ENOENT;   // interface not built yet
-                CStInterfaceDecl* pIf =
-                    pIfSym->m_pDeclNode;
+                pIf = pIfSym->m_pDeclNode;
                 if( pIf != nullptr )
                     elem.second = pIf;
             }
             else
             {
-                auto pIf = elem.second;
-                pIfSym = pIf->m_pSymbol;
+                auto pIf = ( CStInterfaceDecl* )
+                    elem.second;
+                pIfSym = SymPtr( pIf->m_pSymbol );
             }
 
-            SymPtr pMember = pIfSym->m_pDefScope->
-                LookupLocal( strName );
-            if( !pMember.IsEmpty() )
-                return GetPouMemberType(
-                    pMember, pMemberType );
-        }
-    }
+            ret = LookupIfMember( pCtx,
+                elem.second, strName, pMemberType,
+                visited );
+            if( SUCCEEDED( ret ) )
+                return ret;
 
+            return -ENOENT;
+        }
+    }while( 0 );
     return -EINVAL;
 }
 
@@ -2488,7 +2557,7 @@ gint32 CStClassDecl::LookupMember(
     if( pCtx == nullptr )
         return -EINVAL;
     std::set< CStTypeDeclNode* > visited;
-    return LookupPouMember(
+    return LookupClassMember(
         pCtx, this, strName,
         pMemberType, visited );
 }
@@ -2719,10 +2788,22 @@ gint32 CStClassDecl::ResolveSymbol(
             CStPouDeclNode* pvar = elem;
             if( pvar == nullptr )
                 continue;
+            auto& pSym = pvar->m_pSymbol;
+            if( pSym->m_pDefScope == nullptr )
+            {
+                ret = -EFAULT;
+                pCtx->LogError( pSym->m_pStart,
+                    "Error, method %s's "
+                    "scope is null",
+                    pSym->m_strName.c_str() );
+                continue;
+            }
+            ost.PushScope( pSym->m_pScope );
             iRet = pvar->ResolveSymbol(
                 pctx, iKind );
             if( ERROR( iRet ) )
                 vecErrors.push_back( iRet );
+            ost.PopScope();
         }
 
         for( auto& elem : m_vecProperties )
@@ -2730,10 +2811,22 @@ gint32 CStClassDecl::ResolveSymbol(
             CStPouDeclNode* pvar = elem;
             if( pvar == nullptr )
                 continue;
+            auto& pSym = pvar->m_pSymbol;
+            if( pSym->m_pDefScope == nullptr )
+            {
+                ret = -EFAULT;
+                pCtx->LogError( pSym->m_pStart,
+                    "Error, property %s's "
+                    "scope is null",
+                    pSym->m_strName.c_str() );
+                continue;
+            }
+            ost.PushScope( pSym->m_pScope );
             iRet = pvar->ResolveSymbol(
                 pctx, iKind );
             if( ERROR( iRet ) )
                 vecErrors.push_back( iRet );
+            ost.PopScope();
         }
 
     }while( 0 );
@@ -2886,13 +2979,53 @@ gint32 CStFunctionBlockDecl::ResolveSymbol(
 }
 
 bool CStPropertyDecl::IsSymbolResolved() const
-{
-    return false;
-}
+{ return false; }
+
+gint32 CStPropertyDecl::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{ return ERROR_NOT_IMPL; }
 
 bool CStMethodDecl::IsSymbolResolved() const
+{ return false; }
+
+gint32 CStMethodDecl::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{ return ERROR_NOT_IMPL; }
+
+bool CStPropertyPrototype::IsSymbolResolved() const
+{ return false; }
+
+gint32 CStPropertyPrototype::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{ return ERROR_NOT_IMPL; }
+
+bool CStMethodPrototype::IsSymbolResolved() const
+{ return false; }
+
+gint32 CStMethodPrototype::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{ return ERROR_NOT_IMPL; }
+
+
+bool CStInterfaceDecl::IsSymbolResolved() const
+{ return false; }
+
+gint32 CStInterfaceDecl::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{ return ERROR_NOT_IMPL; }
+
+gint32 CStInterfaceDecl::LookupMember(
+    CStParseContext* pCtx,
+    const stdstr& strName,
+    ObjPtr& pMemberType )
 {
-    return false;
+    pMemberType.Clear();
+    if( pCtx == nullptr )
+        return -EINVAL;
+    std::set< CStTypeDeclNode* > visited;
+    return LookupIfMember(
+        pCtx, this, strName,
+        pMemberType, visited );
 }
 
 bool CStSubrangeTypeDeclNode::IsSymbolResolved() const
@@ -3638,7 +3771,9 @@ IMPL_GETNODEINFO( CStProgramDecl )
 IMPL_GETNODEINFO( CStClassDecl )
 IMPL_GETNODEINFO( CStFunctionDecl )
 IMPL_GETNODEINFO( CStMethodDecl )
+IMPL_GETNODEINFO( CStMethodPrototype )
 IMPL_GETNODEINFO( CStPropertyDecl )
+IMPL_GETNODEINFO( CStPropertyPrototype )
 
 // Other declaration nodes
 IMPL_GETNODEINFO( CStNamespaceDecl )

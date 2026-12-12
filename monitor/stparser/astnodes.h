@@ -56,6 +56,8 @@ enum enumSymKind {
     symResource = 0x1000,
     symTask = 0x2000,
     symNamedValue = 0x4000,   // named value, similiar to enum value
+    symPropertyPrototype = 0x8000,
+    symMethodPrototype = 0x10000,
 };
 
 // Symbol kinds acceptable as the declared type of a variable or
@@ -1053,13 +1055,12 @@ struct CStTypeDeclNode : public CStSymbolDeclNode
     gint32 ResolveOwnSymbol(
         void* pctx, enumSymKind iSymKind );
 
-    virtual gint32 ResolveSymbol(
-        void* pctx, enumSymKind iSymKind ) override;
-
     virtual CStTypeDeclNode& operator=(
         const CStTypeDeclNode& rhs );
 
     bool IsSymbolResolved() const override;
+    gint32 ResolveSymbol( void* pctx,
+        enumSymKind iSymKind ) override;
 
     /**
      * @brief Resolve a member of this type
@@ -1756,6 +1757,9 @@ struct CStPouDeclNode : public CStTypeDeclNode
     // variables, not POU-scope members
     std::vector< ObjPtr > m_vecExternalVars;
 
+    std::string m_strExtends;
+    ObjPtr m_pBaseType;
+
     ObjPtr m_pReturnType;
     std::vector< ObjPtr > m_vecVariables;
     ObjPtr m_pStmtList;
@@ -1807,8 +1811,6 @@ struct CStClassDecl : public CStPouDeclNode
     typedef CStPouDeclNode super;
 
 
-    std::string m_strExtends;
-    ObjPtr m_pBaseType;
 
     // the resolved base type node for m_strExtends, cached on
     // the first member lookup; empty while unresolved
@@ -1862,8 +1864,7 @@ struct CStPropertyDecl : public CStPouDeclNode
     virtual std::string GetNodeInfo() const override;
     bool IsSymbolResolved() const override;
     gint32 ResolveSymbol(
-        void* pctx, enumSymKind iKind ) override
-    { return ERROR_NOT_IMPL; }
+        void* pctx, enumSymKind iKind ) override;
 };
 
 struct CStMethodDecl : public CStPropertyDecl
@@ -1876,8 +1877,7 @@ struct CStMethodDecl : public CStPropertyDecl
     virtual std::string GetNodeInfo() const override;
     bool IsSymbolResolved() const override;
     gint32 ResolveSymbol(
-        void* pctx, enumSymKind iKind ) override
-    { return ERROR_NOT_IMPL; }
+        void* pctx, enumSymKind iKind ) override;
 };
 
 struct CStFunctionBlockDecl : public CStClassDecl
@@ -1948,6 +1948,33 @@ struct CStNamespaceDecl : public CStScopeNodeDecl
     virtual std::string GetNodeInfo() const override;
 };
 
+
+struct CStPropertyPrototype : public CStPouDeclNode
+{
+    typedef CStPouDeclNode super;
+
+    CStPropertyPrototype() : super()
+    { SetClassId( clsid( CStPropertyPrototype ) ); }
+    bool IsSymbolResolved() const;
+    gint32 ResolveSymbol( void* pctx,
+        enumSymKind iSymKind ) override;
+
+    virtual std::string GetNodeInfo() const override;
+};
+
+struct CStMethodPrototype : public CStPropertyPrototype
+{
+    typedef CStPropertyPrototype super;
+
+    CStMethodPrototype() : super()
+    { SetClassId( clsid( CStMethodPrototype ) ); }
+
+    bool IsSymbolResolved() const;
+    gint32 ResolveSymbol( void* pctx,
+        enumSymKind iSymKind ) override;
+
+    virtual std::string GetNodeInfo() const override;
+};
 /**
  * @brief Interface declaration
  */
@@ -1955,8 +1982,17 @@ struct CStInterfaceDecl : public CStPouDeclNode
 {
     typedef CStPouDeclNode super;
 
+    std::map< stdstr, ObjPtr > m_mapExtends;
     CStInterfaceDecl() : super()
     { SetClassId( clsid( CStInterfaceDecl ) ); }
+
+    gint32 LookupMember( CStParseContext* pCtx,
+        const stdstr& strName, ObjPtr& pType ) override;
+
+    bool IsSymbolResolved() const override;
+
+    gint32 ResolveSymbol( void* pctx,
+        enumSymKind iSymKind ) override;
 
     virtual std::string GetNodeInfo() const override;
 };
@@ -2674,6 +2710,8 @@ REGISTER_AST_NODE( CStClassDecl );
 REGISTER_AST_NODE( CStFunctionDecl );
 REGISTER_AST_NODE( CStMethodDecl );
 REGISTER_AST_NODE( CStPropertyDecl );
+REGISTER_AST_NODE( CStPropertyPrototype );
+REGISTER_AST_NODE( CStMethodPrototype );
 REGISTER_AST_NODE( CStNamespaceDecl );
 REGISTER_AST_NODE( CStInterfaceDecl );
 REGISTER_AST_NODE( CStVarConfigDecl );

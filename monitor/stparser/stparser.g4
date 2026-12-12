@@ -1374,8 +1374,6 @@ fb_decl returns [ ObjPtr pDecl ]
           }
           else
           {
-              pSym->SetTokens( $TOK_FUNCTION_BLOCK,
-                  $name.stop );
               pfb->m_pSymbol = pSym;
           }
           $pDecl = pObj;
@@ -3433,7 +3431,6 @@ class_decl returns [ ObjPtr pDecl ]
           }
           else
           {
-              pSym->SetTokens($TOK_CLASS, $name.stop);
               pCls->m_pSymbol = pSym;
           }
           $pDecl = pObj;
@@ -3555,7 +3552,7 @@ interface_decl returns [ ObjPtr pDecl ]
               auto& vecNames = ( *pvecNames )();
               for( auto& elem : vecNames )
                   pIf->m_mapExtends.insert(
-                      { elem.first, nullptr } );
+                      { elem, nullptr } );
           }
 
           USINGS_ARR vecUsings;
@@ -3657,20 +3654,134 @@ interface_extends_clause returns [ ObjPtr pNames ]
     ;
 
 method_or_property_prototypes returns [ std::vector< ObjPtr > vecMethods ]
-    : method_or_property_prototype+
+    : d+=method_or_property_prototype+
+    {{
+        for( auto& elem : $d )
+            $vecMethods.push_back( elem->pDecl );
+    }}
     ;
 
-method_or_property_prototype
-    : method_prototype
-    | property_prototype
+method_or_property_prototype returns [ ObjPtr pDecl ]
+    : mp=method_prototype
+    { $pDecl = $mp.pDecl; }
+    | pp=property_prototype
+    { $pDecl = $pp.pDecl; }
     ;
 
-method_prototype
-    : TOK_METHOD method_name opt_data_type_access io_var_decls* TOK_END_METHOD
+method_prototype returns [ ObjPtr pDecl ]
+    : TOK_METHOD name=method_name
+    dta=opt_data_type_access io_var_decls* TOK_END_METHOD
+    {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        auto& ost = pCtx->m_oSymTab;
+
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStMethodPrototype ) );
+        auto ppd = ( CStMethodPrototype* )pObj;
+        std::string strName = $name.ctx->getText();
+        ppd->m_iTypeId = stparser::TOK_METHOD;
+        ppd->m_iDirectType = ppd->m_iTypeId;
+        if( !$dta.pDataInfo.IsEmpty() )
+        {
+            ObjPtr pTypeNode;
+            gint32 ret = type_decl::BuildStTypeNode(
+                $dta.pDataInfo, pTypeNode, pCtx ); 
+            if( SUCCEEDED( ret ) )
+                ppd->m_pReturnType = pTypeNode;
+            else if( ERROR( ret ) )
+            {
+                pCtx->LogError( $dta.start,
+                    "Error: unexpected error '%s'(%d)",
+                    $dta.ctx->getText(), ret );
+            }
+        }
+        auto pSym = ost.DeclareScopeOwner(
+            symMethod, scopePou,
+            strName, pObj );
+        if( pSym.IsEmpty() )
+        {
+            pCtx->LogError( $name.start,
+                "Error: '%s' already defined",
+                strName.c_str() );
+            // keep the members out of the
+            // enclosing scope
+            ost.PushScope( scopePou, strName );
+        }
+        else
+        {
+            pSym->SetTokens(
+                $TOK_METHOD, $TOK_END_METHOD );
+            ppd->m_pSymbol = pSym;
+        }
+        $pDecl = pObj;
+        ost.PopScope();
+    }}
     ;
 
-property_prototype
-    : setter_or_getter property_name TOK_COLON data_type_access TOK_END_PROPERTY
+property_prototype returns [ ObjPtr pDecl ]
+    : sg=setter_or_getter
+    name=property_name TOK_COLON
+    dta=data_type_access TOK_END_PROPERTY
+    {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
+        auto& ost = pCtx->m_oSymTab;
+
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStPropertyPrototype ) );
+        auto ppd = ( CStPropertyPrototype* )pObj;
+        std::string strName = $name.ctx->getText();
+        ppd->m_iTypeId = $sg.start->getType();
+        ppd->m_iDirectType = ppd->m_iTypeId;
+
+        if( !$dta.pDataInfo.IsEmpty() )
+        {
+            if( ppd->m_iTypeId ==
+                stparser::TOK_PROPERTY_GET )
+            {
+                ObjPtr pTypeNode;
+                gint32 ret = type_decl::BuildStTypeNode(
+                    $dta.pDataInfo, pTypeNode, pCtx ); 
+                if( SUCCEEDED( ret ) )
+                    ppd->m_pReturnType = pTypeNode;
+                else if( ERROR( ret ) )
+                {
+                    pCtx->LogError( $dta.start,
+                        "Error: unexpected error '%s'(%d)",
+                        $dta.ctx->getText(), ret );
+                }
+            }
+        }
+        else
+        {
+            pCtx->LogError( $dta.start,
+                "Error: property '%s' missing type",
+                $dta.ctx->getText() );
+        }
+        auto pSym = ost.DeclareScopeOwner(
+            symProperty, scopePou,
+            strName, pObj );
+        if( pSym.IsEmpty() )
+        {
+            pCtx->LogError( $name.start,
+                "Error: '%s' already defined",
+                strName.c_str() );
+            // keep the members out of the
+            // enclosing scope
+            ost.PushScope( scopePou, strName );
+        }
+        else
+        {
+            pSym->SetTokens(
+                $sg.start, $TOK_END_PROPERTY );
+            ppd->m_pSymbol = pSym;
+        }
+        $pDecl = pObj;
+        ost.PopScope();
+    }}
     ;
 
 // ============================================================
@@ -4133,14 +4244,12 @@ method_decl returns [ ObjPtr pDecl ]
             pCtx->LogError( $name.start,
                 "Error: '%s' already defined",
                 strName.c_str() );
-              // keep the members out of the
-              // enclosing scope
+            // keep the members out of the
+            // enclosing scope
             ost.PushScope( scopePou, strName );
         }
         else
         {
-            pSym->SetTokens(
-                $TOK_METHOD, $name.stop );
             pmd->m_pSymbol = pSym;
         }
         $pDecl = pObj;
@@ -4530,8 +4639,9 @@ property_decl returns [ ObjPtr pDecl ]
 
         if( !$dta.pDataInfo.IsEmpty() )
         {
+            gint32 ret = 0;
             ObjPtr pTypeNode;
-            gint32 ret = type_decl::BuildStTypeNode(
+            ret = type_decl::BuildStTypeNode(
                 $dta.pDataInfo, pTypeNode, pCtx ); 
             if( SUCCEEDED( ret ) )
                 ppd->m_pReturnType = pTypeNode;
@@ -4541,6 +4651,12 @@ property_decl returns [ ObjPtr pDecl ]
                     "Error: unexpected error '%s'(%d)",
                     $dta.ctx->getText(), ret );
             }
+        }
+        else
+        {
+            pCtx->LogError( $dta.start,
+                "Error: property '%s' missing type",
+                $dta.ctx->getText() );
         }
         ppd->m_bOverride = $ovr.bOverride;
 
@@ -4552,14 +4668,12 @@ property_decl returns [ ObjPtr pDecl ]
             pCtx->LogError( $name.start,
                 "Error: '%s' already defined",
                 strName.c_str() );
-              // keep the members out of the
-              // enclosing scope
+            // keep the members out of the
+            // enclosing scope
             ost.PushScope( scopePou, strName );
         }
         else
         {
-            pSym->SetTokens(
-                $sg.start, $name.stop );
             ppd->m_pSymbol = pSym;
         }
         $pDecl = pObj;
