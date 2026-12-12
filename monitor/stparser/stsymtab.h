@@ -35,7 +35,7 @@
 /**
  * @brief What kind of entity a symbol represents
  */
-namespace rpcf
+namespace stc
 {
 
 /**
@@ -45,9 +45,10 @@ enum enumScopeKind {
     scopeInvalid = -1,
     scopeGlobal = 0,  // the root scope, holds globals and top-level decls
     scopeNamespace,   // NAMESPACE...END_NAMESPACE
-    scopePou,         // PROGRAM/FUNCTION/FUNCTION_BLOCK/METHOD members
+    scopePou,         // PROGRAM/FUNCTION/FUNCTION_BLOCK/CLASS
     scopeStruct,      // STRUCT member fields
-    scopeInterface,   // INTERFACE methods
+    scopeInterface,   // INTERFACE
+    scopeMethod,      // fb/class methods
 };
 
 struct CStScope;
@@ -328,7 +329,7 @@ struct CStScope : public CObjBase
     }
 
     inline void PushUsingArr(
-        USINGS_ARR& vecUsings )
+        const USINGS_ARR& vecUsings )
     {
         if( vecUsings.size() )
             m_vecUsingsArrs.push_back( vecUsings );
@@ -339,6 +340,8 @@ struct CStScope : public CObjBase
         if( m_vecUsingsArrs.size() )
             m_vecUsingsArrs.pop_back();
     }
+    inline CStScope* GetParent()
+    { return m_pParent; }
 };
 
 /**
@@ -380,7 +383,7 @@ private:
     ScopePtr m_pGlobal;
     ScopeStack m_stackScopes;
     std::unordered_map< ObjPtr, RESOLVE_FUNC  > m_mapUnresolved;
-    std::deque< ObjPtr > m_queUnresovedSeq;
+    std::deque< ObjPtr > m_queUnresolvedSeq;
     gint32 m_iSeqNo = 0;
     std::vector< CStSymbol* > m_vecSymSeq;
 
@@ -439,6 +442,8 @@ public:
     {
         if( pScope.IsEmpty() )
             return;
+        if( m_stackScopes.size() )
+            pScope->m_pParent = m_stackScopes.back();
         m_stackScopes.push_back( pScope );
         return;
     }
@@ -485,6 +490,25 @@ public:
         enumScopeKind eScopeKind,
         const std::string& strName,
         ObjPtr pDeclNode );
+
+    /**
+     * @brief Declare a scope owner and attach its USING list
+     *
+     * The scope created (or re-entered) by the call above does
+     * not carry the unit's USING directives by itself.  This
+     * overload pushes them onto the scope that is current after
+     * the declaration, i.e. the scope the unit's members are
+     * declared in, so name lookups inside the unit honour them.
+     *
+     * PopScope() alone is enough at scope end: the array lives
+     * on the scope object and goes away with it.
+     */
+    SymPtr DeclareScopeOwner(
+        enumSymKind eKind,
+        enumScopeKind eScopeKind,
+        const std::string& strName,
+        ObjPtr pDeclNode,
+        const USINGS_ARR& vecUsings );
 
     //! lookup by name, walking the lexical chain up to the globals
     SymPtr Lookup( const std::string& strName ) const;
@@ -558,10 +582,41 @@ public:
 
     //! indented scope tree listing, for debugging the semantic phase
     std::string Dump();
-    void AddUnsolved( ObjPtr pCtx,
+
+    /**
+     * @brief Queue a node for a deferred resolving retry
+     *
+     * Only *declaration-level* nodes belong here: the ones
+     * created while parsing whose resolution may depend on a
+     * name declared later in the same unit, and whose retry can
+     * re-run a self-contained subtree.  Today that means
+     * CStTypeDeclNode (via ResolveTypeDecl), CStDataTypeDeclNode
+     * and CStNamespaceDecl (their USING lists), plus the POU and
+     * variable declaration nodes once they build ASTs.
+     *
+     * Expression and statement nodes must never be queued:
+     * CStExpressionNode, CStSymbolicVariableRef,
+     * CStMemberAccessExpr, CStSubscriptList, initializers, etc.
+     * are resolved as part of an owning declaration's subtree,
+     * so a failure there is returned to that owner, which is the
+     * entry already present in the map.  The semantic pass also
+     * resolves expression bodies only after all declarations are
+     * complete, so a failure there is reported, not retried.
+     *
+     * Registering the same node twice is a no-op; the first
+     * closure stays queued.
+     */
+    gint32 AddUnsolved( ObjPtr pCtx,
         RESOLVE_FUNC resolve,
         CStSymbol* pSym = nullptr );
 
+    // readd a symbol to the last of the unresolved queue
+    gint32 ReaddUnsolved(
+        ObjPtr pCtx,
+        RESOLVE_FUNC resolve,
+        CStSymbol* pSym );
+
+    //! drop a node from the retry map; call it on success
     void AddSolved(
         ObjPtr pCtx, CStSymbol* pSym );
 };

@@ -23,9 +23,11 @@
  */
 
 #include "antlr4-runtime.h"
+#include "defines.h"
+using namespace rpcf;
 #include "stsymtab.h"
 
-namespace rpcf
+namespace stc
 {
 
 gint32 CStScope::AddSymbol( SymPtr pSymbol )
@@ -89,7 +91,9 @@ void CStSymbolTable::WalkByKind(
         for( guint32 i = 0; i < vec.size(); ++i )
         {
             CStSymbol* pSym = vec[ i ];
-            if( pSym != nullptr && pSym->m_eKind == eKind )
+            if( pSym != nullptr &&
+                ( eKind == symUnknown ||
+                ( pSym->m_eKind & eKind ) != 0 ) )
                 vecOut.push_back( vec[ i ] );
         }
     }
@@ -243,31 +247,97 @@ SymPtr CStSymbolTable::DeclareScopeOwner(
     CStSymbol* pSym = pSymbol;
     if( pSym == nullptr )
         return pSymbol;
-    pSym->m_pDefScope =
-        PushScope( eScopeKind, strName );
+    ScopePtr pNewScope = PushScope( eScopeKind, strName );
+    pSym->m_pDefScope = pNewScope;
+    // link the new scope back to its owner symbol so code
+    // inside it can tell which unit it belongs to ('THIS',
+    // 'SUPER', duplicate checks, ...)
+    if( !pNewScope.IsEmpty() )
+        pNewScope->m_pSymbol = pSymbol;
     return pSymbol;
 }
 
-void CStSymbolTable::AddUnsolved(
+SymPtr CStSymbolTable::DeclareScopeOwner(
+    enumSymKind eKind,
+    enumScopeKind eScopeKind,
+    const std::string& strName,
+    ObjPtr pDeclNode,
+    const USINGS_ARR& vecUsings )
+{
+    SymPtr pSym = DeclareScopeOwner(
+        eKind, eScopeKind, strName, pDeclNode );
+    if( pSym.IsEmpty() || vecUsings.empty() )
+        return pSym;
+
+    // use the current scope, not pSym->m_pDefScope: a
+    // re-entered namespace opens a new transient scope that
+    // differs from the one recorded on the symbol
+    ScopePtr pScope = GetCurrentScope();
+    if( !pScope.IsEmpty() )
+        pScope->PushUsingArr( vecUsings );
+    return pSym;
+}
+
+gint32 CStSymbolTable::AddUnsolved(
     ObjPtr pCtx,
     RESOLVE_FUNC resolve,
     CStSymbol* pSym )
 {
-    m_mapUnresolved.insert( { pCtx, resolve } );
+    // a node is queued at most once: its first closure stays,
+    // and its symbol was already moved to m_queUnresolvedSeq,
+    // so a repeated registration must not push it again
     if( pSym == nullptr )
-        return;
+        return -EINVAL;
+
+    auto itrMap = m_mapUnresolved.find( pCtx );
+    if( itrMap != m_mapUnresolved.end() )
+        return -EEXIST;
+
+    m_mapUnresolved.insert( { pCtx, resolve } );
     auto itr = m_vecSymSeq.begin();
     while( itr != m_vecSymSeq.end() )
     {
         CStSymbol* pCurSym = *itr;
         if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
         {
+            // save the pointer before erasing: the iterator
+            // is invalid afterwards
             m_vecSymSeq.erase( itr );
-            m_queUnresovedSeq.push_back( *itr);
+            m_queUnresolvedSeq.push_back( pCurSym );
             break;
         }
         itr++;
     }
+    return 0;
+}
+
+gint32 CStSymbolTable::ReaddUnsolved(
+    ObjPtr pCtx,
+    RESOLVE_FUNC resolve,
+    CStSymbol* pSym )
+{
+    // a node is queued at most once: its first closure stays,
+    // and its symbol was already moved to m_queUnresolvedSeq,
+    // so a repeated registration must not push it again
+    auto itrMap = m_mapUnresolved.find( pCtx );
+    if( itrMap == m_mapUnresolved.end() )
+        return -ENOENT;
+
+    auto itr = m_queUnresolvedSeq.begin();
+    while( itr != m_queUnresolvedSeq.end() )
+    {
+        CStSymbol* pCurSym = *itr;
+        if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
+        {
+            // save the pointer before erasing: the iterator
+            // is invalid afterwards
+            m_queUnresolvedSeq.erase( itr );
+            m_queUnresolvedSeq.push_back( *itr );
+            break;
+        }
+        itr++;
+    }
+    return 0;
 }
 
 void CStSymbolTable::AddSolved(
@@ -276,14 +346,16 @@ void CStSymbolTable::AddSolved(
     m_mapUnresolved.erase( pCtx );
     if( pSym == nullptr )
         return;
-    auto itr = m_queUnresovedSeq.begin();
-    while( itr != m_queUnresovedSeq.end() )
+    auto itr = m_queUnresolvedSeq.begin();
+    while( itr != m_queUnresolvedSeq.end() )
     {
         CStSymbol* pCurSym = *itr;
         if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
         {
-            m_queUnresovedSeq.erase( itr );
-            m_vecSymSeq.push_back( *itr);
+            // save the pointer before erasing: the iterator
+            // is invalid afterwards
+            m_queUnresolvedSeq.erase( itr );
+            m_vecSymSeq.push_back( pCurSym );
             break;
         }
         itr++;
