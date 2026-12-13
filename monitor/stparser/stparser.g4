@@ -3884,13 +3884,6 @@ opt_config_init
     | config_init
     ;
 
-initial_value
-    : constant
-    | array_init
-    | struct_init
-    | ref_value
-    ;
-
 // ============================================================
 // Additional Rules
 // ============================================================
