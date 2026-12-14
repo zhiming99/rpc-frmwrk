@@ -392,8 +392,7 @@ global_var_access
     ;
 
 symbolic_variable returns [ ObjPtr pExpr ]
-    : ( has_this=this_notation | sn=super_notation
-    | nh=namespace_hierarchy TOK_DOT )?
+    : ( has_this=this_notation | sn=super_notation | nh=namespace_hierarchy TOK_DOT )?
     va = var_access_and_multi_elem
     {
         auto psvr = ( CStSymbolicVariableRef*)$va.pExpr;
@@ -405,6 +404,7 @@ symbolic_variable returns [ ObjPtr pExpr ]
             psvr->m_strQualified = $nh.ctx->getText();
         $pExpr = $va.pExpr;
     }
+    | func_call multi_elem_chain
     ;
 
 var_access_and_multi_elem returns [ ObjPtr pExpr ]
@@ -485,6 +485,7 @@ multi_elem_item returns [ ObjPtr pItem ]
         // returns a CStSymbolicVariableRef
         $pItem = $sv.pExpr;
     }
+    | TOK_DOT method_name param_list
     ;
 
 struct_variable returns [ ObjPtr pExpr ]
@@ -837,8 +838,11 @@ variable_access returns [ ObjPtr pExpr ]
     }
     ;
 
+param_list
+    : TOK_LPAREN param_assign_list? TOK_RPAREN
+    ;
 func_call
-    : func_access TOK_LPAREN param_assign_list? TOK_RPAREN
+    : func_access param_list
     ;
 
 derived_func_name
@@ -1231,7 +1235,7 @@ invocation_header
     ;
 
 invocation:
-    invocation_header TOK_LPAREN param_assign_list? TOK_RPAREN
+    invocation_header param_list
     ;
     
 
@@ -4114,7 +4118,7 @@ std_func_name
     ;
 
 func_access
-    : ( namespace_hierarchy TOK_DOT )? derived_func_name
+    : ( namespace_hierarchy TOK_DOT )? func_name
     ;
 
 // Global var decl
@@ -4398,7 +4402,6 @@ interface_spec_init
 
 // Interface value
 interface_value
-    // TODO: need predicate in pass2
     : symbolic_variable
     | fb_instance_name
     | class_instance_name

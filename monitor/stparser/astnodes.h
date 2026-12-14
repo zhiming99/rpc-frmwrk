@@ -797,7 +797,9 @@ struct CStSymbolicVariableRef: public CStPrimaryExprNode
     bool m_bFb = false;
     gint32 m_iRefRank = 0;
     bool m_bConstant = false;
-    
+
+    // to tell if the variable is for read or not
+    bool m_bRead = true;
 
     CStSymbolicVariableRef() : super()
     { SetClassId( clsid( CStSymbolicVariableRef) ); }

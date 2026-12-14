@@ -376,6 +376,21 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
                     pCurType = pVar->m_pType;
             }
         }
+        if( pSym->m_eKind == symProperty )
+        {
+            if( !pSym->m_pDeclNode.IsEmpty() )
+            {
+                auto& pDecl = pSym->m_pDeclNode;
+                auto cid = pDecl->GetClsid();
+                if( cid == clsid( CStPropertyDecl ) ||
+                    cid == clsid( CStPropertyPrototype ) )
+                {
+                    CStPouDeclNode* pVar = pSym->m_pDeclNode;
+                    if( !pVar->m_pReturnType.IsEmpty() )
+                        pCurType = pVar->m_pReturnType;
+                }
+            }
+        }
         else
         {
             pCurType = pSym->m_pDeclNode;

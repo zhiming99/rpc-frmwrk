@@ -247,7 +247,8 @@ SymPtr CStSymbolTable::DeclareScopeOwner(
     CStSymbol* pSym = pSymbol;
     if( pSym == nullptr )
         return pSymbol;
-    ScopePtr pNewScope = PushScope( eScopeKind, strName );
+    ScopePtr pNewScope =
+        PushScope( eScopeKind, strName );
     pSym->m_pDefScope = pNewScope;
     // link the new scope back to its owner symbol so code
     // inside it can tell which unit it belongs to ('THIS',
