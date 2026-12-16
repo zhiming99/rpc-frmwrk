@@ -404,7 +404,7 @@ symbolic_variable returns [ ObjPtr pExpr ]
             psvr->m_strQualified = $nh.ctx->getText();
         $pExpr = $va.pExpr;
     }
-    | func_call multi_elem_chain
+    | func_call caret_list? multi_elem_chain
     ;
 
 var_access_and_multi_elem returns [ ObjPtr pExpr ]
@@ -475,17 +475,24 @@ multi_elem_chain returns [ ObjPtr pvecMec ]
     ;
 
 multi_elem_item returns [ ObjPtr pItem ]
-    : sl =subscript_list
+    : sl=subscript_list
     {
         // returns an ObjVecPtr
         $pItem = $sl.pExprList;
     }
-    | sv =struct_variable
+    | sv=struct_variable
     {
         // returns a CStSymbolicVariableRef
         $pItem = $sv.pExpr;
     }
-    | TOK_DOT method_name param_list
+    | mc=method_call caret_list?
+    {
+        // IEC extension
+    }
+    ;
+
+method_call
+    :TOK_DOT method_name param_list
     ;
 
 struct_variable returns [ ObjPtr pExpr ]
@@ -810,15 +817,14 @@ primary_expr returns [ ObjPtr pExpr ]
     | va=variable_access
     { $pExpr = $va.pExpr; }
 
+    // IEC extension: invocation as primary_expr
     | invocation
     | func_call
     { /* unreachable alternative */ }
     | rv=ref_value
     { $pExpr = $rv.pExpr; }
     | TOK_LPAREN ec=expression TOK_RPAREN
-    {{
-        $pExpr = $ec.pExpr;
-    }}
+    {{ $pExpr = $ec.pExpr; }}
     ;
 
 variable_access returns [ ObjPtr pExpr ]
@@ -838,8 +844,12 @@ variable_access returns [ ObjPtr pExpr ]
     }
     ;
 
-param_list
-    : TOK_LPAREN param_assign_list? TOK_RPAREN
+param_list returns [ ObjPtr pParamList ]
+    : TOK_LPAREN pal=param_assign_list? TOK_RPAREN
+    {{
+        if( $pal.ctx )
+            $pParamList = $pal.pParamList;
+    }}
     ;
 func_call
     : func_access param_list
@@ -1211,9 +1221,10 @@ assignment_attempt
     : expression TOK_QASSIGN expression 
     ;
 
-subprog_ctrl_stmt:
-    func_call
-    | invocation
+subprog_ctrl_stmt
+    :invocation
+    | func_call
+    {{ /* unreachable alternative */ }}
     | TOK_SUPER TOK_LPAREN TOK_RPAREN
     | TOK_RETURN
     ;
@@ -1310,8 +1321,8 @@ repeat_statement
       TOK_END_REPEAT
     ;
 
-ref_assign:
-    ref_name TOK_ASSIGN ( ref_name | ref_value | ref_deref )
+ref_assign returns [ ObjPtr pParamList ]
+    : ref_name TOK_ASSIGN ( ref_name | ref_value | ref_deref )
     ;
 
 // ============================================================
@@ -4560,15 +4571,29 @@ opt_var_decls_init returns [ ObjPtr pList ]
     ;
 
 // Param assignment
-param_assign
-    : (variable_name TOK_ASSIGN)? expression
+param_assign returns [ ObjPtr pItem ]
+    : ( name=variable_name TOK_ASSIGN)? expression
+    {{
+    }}
     | ref_assign
-    | TOK_NOT? variable_name TOK_OUTPUT_ASSIGN symbolic_variable
+    {{
+        /* this alternative is only reachable when the
+         * rhs is ref_deref
+        */
+    }}
+    | TOK_NOT? name=variable_name TOK_OUTPUT_ASSIGN sv=symbolic_variable
     ;
 
 // Param assignments
-param_assign_list
-    : param_assign ( TOK_COMMA param_assign )*
+param_assign_list returns [ ObjPtr pParamList ]
+    : pa=param_assign ( TOK_COMMA rest+=param_assign )*
+    {
+        ObjVecPtr pvecObjs( true );
+        auto& vecObjs = ( *pvecObjs )();
+        vecObjs.push_back( $pa.pItem );
+        for( auto& elem : $rest )
+            vecObjs.push_back( elem->pItem );
+    }
     ;
 
 // Prog access decl

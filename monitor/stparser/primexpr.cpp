@@ -10,8 +10,14 @@
  *       Revision:  none
  *       Compiler:  gcc
  *
- *         Author:  YOUR NAME (), 
- *   Organization:  
+ *         Author:  Ming Zhi( woodhead99@gmail.com )
+ *   Organization:
+ *
+ *      Copyright:  2026 Ming Zhi( woodhead99@gmail.com )
+ *
+ *        License:  Licensed under GPL-3.0. You may not use this file except in
+ *                  compliance with the License. You may find a copy of the
+ *                  License at 'http://www.gnu.org/licenses/gpl-3.0.html'
  *
  * =====================================================================================
  */
@@ -63,9 +69,11 @@ static ObjPtr MakeStAmbiguousValueRef( const char* szRefText,
     return pObj;
 }
 
-ObjPtr BuildStValueRefNode( CStParseContext* pCtx, ObjPtr pRef,
+ObjPtr BuildStValueRefNode(
+    CStParseContext* pCtx, ObjPtr pRef,
     const char* szRefText,
-    antlr4::Token* pStart, antlr4::Token* pStop )
+    antlr4::Token* pStart,
+    antlr4::Token* pStop )
 {
     if( pCtx == nullptr || pRef.IsEmpty() )
         return ObjPtr();
