@@ -788,6 +788,7 @@ struct CStSymbolicVariableRef: public CStPrimaryExprNode
     // the base of the int value. if typeid is
     // multipart_access, the variant is a string
     std::pair< int, rpcf::Variant > m_oMbaValue;
+    std::vector< ObjPtr > m_vecCallParams;
 
     bool m_bThis = false;
     bool m_bSuper = false;
@@ -795,6 +796,7 @@ struct CStSymbolicVariableRef: public CStPrimaryExprNode
     bool m_bNull = false;
     bool m_bClass = false;
     bool m_bFb = false;
+    bool m_bCall = false;
     gint32 m_iRefRank = 0;
     bool m_bConstant = false;
 
@@ -821,6 +823,9 @@ struct CStSymbolicVariableRef: public CStPrimaryExprNode
 
     bool IsNull() const
     { return m_bNull; }
+
+    bool IsCall() const
+    { return m_bCall; }
 
     gint32 GetRefRank() const
     { return m_iRefRank; }

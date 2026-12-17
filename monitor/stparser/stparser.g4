@@ -404,7 +404,7 @@ symbolic_variable returns [ ObjPtr pExpr ]
             psvr->m_strQualified = $nh.ctx->getText();
         $pExpr = $va.pExpr;
     }
-    | func_call caret_list? multi_elem_chain
+    | invocation caret_list? multi_elem_chain?
     ;
 
 var_access_and_multi_elem returns [ ObjPtr pExpr ]
@@ -818,9 +818,9 @@ primary_expr returns [ ObjPtr pExpr ]
     { $pExpr = $va.pExpr; }
 
     // IEC extension: invocation as primary_expr
-    | invocation
-    | func_call
-    { /* unreachable alternative */ }
+    // | invocation
+    // | func_call
+    // { /* unreachable alternative */ }
     | rv=ref_value
     { $pExpr = $rv.pExpr; }
     | TOK_LPAREN ec=expression TOK_RPAREN
@@ -1205,7 +1205,7 @@ stmt_list returns [ ObjPtr pStmtList ]
 assignment_statement returns [ ObjPtr pAssign ]
     // extended the iec 61131-3 spec. the origin
     // syntax is 'expression TOK_ASSIGN expression'
-    : lhs=expression (TOK_ASSIGN rhs=expression )?
+    : lhs=expression TOK_ASSIGN rhs=expression
     {
         ObjPtr pObj;
         pObj.NewObj( clsid( CStAssignStmt ) );
@@ -1222,11 +1222,13 @@ assignment_attempt
     ;
 
 subprog_ctrl_stmt
-    :invocation
-    | func_call
-    {{ /* unreachable alternative */ }}
+    : expression
     | TOK_SUPER TOK_LPAREN TOK_RPAREN
     | TOK_RETURN
+    // |invocation
+    // {{ /* unreachable alternative */ }}
+    // | func_call
+    // {{ /* unreachable alternative */ }}
     ;
 
 method_name:
@@ -1321,8 +1323,17 @@ repeat_statement
       TOK_END_REPEAT
     ;
 
-ref_assign returns [ ObjPtr pParamList ]
-    : ref_name TOK_ASSIGN ( ref_name | ref_value | ref_deref )
+ref_assign returns [ ObjPtr pItem ]
+    : name=ref_name TOK_ASSIGN ( ref_name | ref_value | rd=ref_deref )
+    {{
+        CParamList oItem;
+        oItem.Push( $name.ctx->getText() );
+        if( $rd.ctx )
+            oItem.Push( $rd.pExpr );
+        else
+            oItem.Push( ObjPtr() );
+        $pItem = oItem.GetCfg();
+    }}
     ;
 
 // ============================================================
@@ -4085,7 +4096,7 @@ bit_str_type_name
 
 // Class instance name
 class_instance_name
-    : instance_path (caret_list)*
+    : instance_path (caret_list)?
     ;
 
 // External sepc
@@ -4484,7 +4495,7 @@ instance_tail2
 
 // FB instance name
 fb_instance_name
-    : instance_path (caret_list)*
+    : instance_path (caret_list)?
     ;
 
 // Numeric type name
@@ -4572,16 +4583,49 @@ opt_var_decls_init returns [ ObjPtr pList ]
 
 // Param assignment
 param_assign returns [ ObjPtr pItem ]
-    : ( name=variable_name TOK_ASSIGN)? expression
+    : ( name=variable_name TOK_ASSIGN)? e=expression
     {{
+        // param[ 0 ] is lhs variable name
+        // param[ 1 ] is rhs expression
+        // param[ 2 ] is the input/output assignment.
+        // it could be instance of CStExpressionNode or
+        // CStSymbolicVariableRef 
+        // param[ 3 ] is valid when it is an output
+        // parameter, to tell if 'not' is present
+        CParamList oItem;
+        if( $name.ctx )
+            oItem.Push( $name.ctx->getText() );
+        else
+            oItem.Push( "" );
+        oItem.Push( $e.pExpr );
+        oItem.Push( ( guint32 )
+            stparser::TOK_ASSIGN );
+        $pItem = oItem.GetCfg();
+
     }}
-    | ref_assign
+    | ra=ref_assign
     {{
         /* this alternative is only reachable when the
          * rhs is ref_deref
         */
+        CParamList oItem( $ra.pItem );
+        oItem.Push( ( guint32 )
+            stparser::TOK_ASSIGN );
+        oItem.SetIntProp(
+            propStRuleId, RuleRef_value );
+        $pItem = $ra.pItem;
     }}
     | TOK_NOT? name=variable_name TOK_OUTPUT_ASSIGN sv=symbolic_variable
+    {{
+        CParamList oItem;
+        oItem.Push( $name.ctx->getText() );
+        oItem.Push( $sv.pExpr );
+        oItem.Push( ( guint32 )
+            stparser::TOK_OUTPUT_ASSIGN );
+        if( $TOK_NOT )
+            oItem.Push( true );
+        $pItem = oItem.GetCfg();
+    }}
     ;
 
 // Param assignments
