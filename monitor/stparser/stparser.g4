@@ -1241,10 +1241,12 @@ fb_inst_name_or_class_inst_name:
     ;
 
 invocation_header
-    : fb_instance_name
+    : ( TOK_THIS TOK_DOT )? ((fb_inst_name_or_class_inst_name TOK_DOT)+) method_name
+    | fb_instance_name
+    {{ /* unreachable alternative */ }}
     | method_name
+    {{ /* unreachable alternative */ }}
     | TOK_THIS
-    | ( TOK_THIS TOK_DOT )? ((fb_inst_name_or_class_inst_name TOK_DOT)+) method_name
     ;
 
 invocation:
