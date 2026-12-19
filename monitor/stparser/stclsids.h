@@ -44,6 +44,7 @@ typedef enum
     DECL_CLSID( CStArgListNode ),
     DECL_CLSID( CStSubscriptList ),
     DECL_CLSID( CStMemberAccessExpr ),
+    DECL_CLSID( CStInvocationExpr ),
     DECL_CLSID( CStDereferenceExpr ),
     DECL_CLSID( CStPointerMemberExpr ),
     DECL_CLSID( CStLValueNode ),

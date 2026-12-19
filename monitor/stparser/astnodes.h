@@ -401,6 +401,32 @@ struct CStMemberAccessExpr : public CStExprBase
     virtual std::string GetNodeInfo() const override;
 };
 
+struct CStInvocationExpr : public CStExprBase
+{
+    typedef CStExprBase super;
+
+
+    // struct declare node
+    ObjPtr m_pDeclNode;
+    gint32 m_iRefRank = 0;
+    ObjPtr m_pParamList;
+
+    CStInvocationExpr() : super()
+    { SetClassId( clsid( CStInvocationExpr ) ); }
+
+    bool IsRef() const
+    { return m_iRefRank == 0; }
+
+    bool IsArray() const
+    { return false; }
+
+    virtual bool IsSymbolResolved() const override;
+    virtual gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override;
+
+    virtual std::string GetNodeInfo() const override;
+};
+
 /**
  * @brief Dereference expression (*ptr)
  */
@@ -780,15 +806,18 @@ struct CStSymbolicVariableRef: public CStPrimaryExprNode
     stdstr m_strVarName;
     std::vector< ObjPtr > m_vecMultiElemChain;
 
-    // the trailing multi-bit access 'first' is
-    // type id, and 'second' is a Variant,
-    // containing either a cfgptr or a string.  if
-    // first is int, the variant is a cfgptr with
-    // two properties, one is the value, the other
-    // the base of the int value. if typeid is
-    // multipart_access, the variant is a string
+    // the trailing multi-bit access 'first' is a type
+    // id, and 'second' is a value in  Variant,
+    // containing either a cfgptr or a string.  If the
+    // type id is TOK_INT, the variant contains a
+    // cfgptr with two properties, one is the value,
+    // the other the base of the int value to show. And
+    // if typeid is TOK_MULTIPART_ACCESS, the variant
+    // is a string
     std::pair< int, rpcf::Variant > m_oMbaValue;
-    std::vector< ObjPtr > m_vecCallParams;
+
+    // parameters for a call
+    ObjPtr m_pParamList;
 
     bool m_bThis = false;
     bool m_bSuper = false;
@@ -2678,6 +2707,7 @@ REGISTER_AST_NODE( CStCallExpr );
 REGISTER_AST_NODE( CStArgListNode );
 REGISTER_AST_NODE( CStSubscriptList );
 REGISTER_AST_NODE( CStMemberAccessExpr );
+REGISTER_AST_NODE( CStInvocationExpr );
 REGISTER_AST_NODE( CStDereferenceExpr );
 REGISTER_AST_NODE( CStPointerMemberExpr );
 REGISTER_AST_NODE( CStLValueNode );

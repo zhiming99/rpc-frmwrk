@@ -404,7 +404,37 @@ symbolic_variable returns [ ObjPtr pExpr ]
             psvr->m_strQualified = $nh.ctx->getText();
         $pExpr = $va.pExpr;
     }
-    | invocation caret_list? multi_elem_chain?
+    | iv=invocation cl=caret_list? melc=multi_elem_chain?
+    {{
+        auto psvr = ( CStSymbolicVariableRef*)$iv.pSymVar;
+
+        ObjPtr pItem;
+        pItem.NewObj( clsid( CStInvocationExpr ) );
+        auto pinv = ( CStInvocationExpr* )pItem;
+        if( $cl.ctx )
+        {
+            pinv->m_iRefRank = $cl.iCount;
+            pinv->m_pParamList = psvr->m_pParamList;
+            psvr->m_pParamList.Clear();
+            pinv->SetParent( psvr );
+        }
+        auto& vecElems = psvr->m_vecMultiElemChain;
+        vecElems.push_back( pItem );
+
+        if( $melc.ctx && !$melc.pvecMec.IsEmpty() )
+        {
+            auto& vecnes =
+                ( *ObjVecPtr( $melc.pvecMec ))();
+            vecElems.insert( vecElems.end(),
+                vecnes.begin(), vecnes.end() );
+            if( vecnes.size() )
+            {
+                CStAstNodeBase* p = vecnes[ 0 ];
+                p->SetParent( pinv );
+            }
+        }
+        $pExpr = $iv.pSymVar;
+    }}
     ;
 
 var_access_and_multi_elem returns [ ObjPtr pExpr ]
@@ -475,8 +505,11 @@ multi_elem_chain returns [ ObjPtr pvecMec ]
     ;
 
 multi_elem_item returns [ ObjPtr pItem ]
-    : sl=subscript_list
+    : sl=subscript_list cl=caret_list?
     {
+        // IEC extension: added optional
+        // caret_list to support array of
+        // references
         // returns an ObjVecPtr
         $pItem = $sl.pExprList;
     }
@@ -485,14 +518,25 @@ multi_elem_item returns [ ObjPtr pItem ]
         // returns a CStSymbolicVariableRef
         $pItem = $sv.pExpr;
     }
-    | mc=method_call caret_list?
+    | pl=param_list cl=caret_list?
     {
-        // IEC extension
+        // IEC extension for chained method_call
+        $pItem.NewObj( clsid( CStInvocationExpr ) );
+        auto pinv = ( CStInvocationExpr* )$pItem;
+        if( $cl.ctx )
+            pinv->m_iRefRank = $cl.iCount;
+        pinv->m_pParamList = $pl.pParamList;
     }
     ;
 
-method_call
-    :TOK_DOT method_name param_list
+method_call returns [ ObjPtr pSymVar ]
+    :TOK_DOT name=method_name pl=param_list
+    {
+        $pSymVar.NewObj( clsid( CStInvocationExpr ) );
+        auto psvr = ( CStInvocationExpr* )$pSymVar;
+        //psvr->m_strMethod = $name.ctx->getText();
+        psvr->m_pParamList = $pl.pParamList;
+    }
     ;
 
 struct_variable returns [ ObjPtr pExpr ]
@@ -1240,17 +1284,42 @@ fb_inst_name_or_class_inst_name:
     | class_instance_name
     ;
 
-invocation_header
-    : ( TOK_THIS TOK_DOT )? ((fb_inst_name_or_class_inst_name TOK_DOT)+) method_name
+invocation_header returns [ ObjPtr pSymVar ]
+    : ( TOK_THIS TOK_DOT )?  ((fb=fb_inst_name_or_class_inst_name TOK_DOT)+) name=method_name
+    {{
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStSymbolicVariableRef ) );
+        auto psv = ( CStSymbolicVariableRef* )pObj;
+        psv->m_strVarName = $name.ctx->getText();
+        if( $fb.ctx )
+            psv->m_strQualified = $fb.ctx->getText();
+        if( $TOK_THIS )
+            psv->m_bThis = true;
+        psv->m_bCall = true;
+        $pSymVar = pObj;
+    }}
+    | TOK_THIS
+    {{
+        ObjPtr pObj;
+        pObj.NewObj( clsid( CStSymbolicVariableRef ) );
+        auto psv = ( CStSymbolicVariableRef* )pObj;
+        psv->m_bThis = true;
+        psv->m_bCall = true;
+        $pSymVar = pObj;
+    }}
     | fb_instance_name
     {{ /* unreachable alternative */ }}
     | method_name
     {{ /* unreachable alternative */ }}
-    | TOK_THIS
     ;
 
-invocation:
-    invocation_header param_list
+invocation returns [ ObjPtr pSymVar ]
+    : ih=invocation_header pl=param_list
+    {{
+        $pSymVar = $ih.pSymVar;
+        auto psv = ( CStSymbolicVariableRef* )$pSymVar;
+        psv->m_pParamList = $pl.pParamList;
+    }}
     ;
     
 

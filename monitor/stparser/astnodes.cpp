@@ -3363,6 +3363,15 @@ gint32 CStMemberAccessExpr::ResolveSymbol(
     return 0;
 }
 
+bool CStInvocationExpr::IsSymbolResolved() const
+{
+    return false;
+}
+gint32 CStInvocationExpr::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{
+    return ERROR_NOT_IMPL;
+}
 std::string CStFbTaskNode::GetNodeInfo() const
 {
     std::ostringstream oss;
@@ -3729,6 +3738,7 @@ IMPL_GETNODEINFO( CStUnaryExpr )
 // CStCallExpr has explicit implementation
 IMPL_GETNODEINFO( CStSubscriptList )
 IMPL_GETNODEINFO( CStMemberAccessExpr )
+IMPL_GETNODEINFO( CStInvocationExpr )
 IMPL_GETNODEINFO( CStDereferenceExpr )
 IMPL_GETNODEINFO( CStPointerMemberExpr )
 

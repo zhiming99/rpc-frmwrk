@@ -215,6 +215,18 @@ static gint32 ResolveStMemberStep(
     return 0;
 }
 
+static gint32 ResolveStInvocation(
+    CStParseContext* pCtx, ObjPtr& pElem,
+    ObjPtr& pElemType,
+    ObjPtr& pParams )
+{
+    gint32 ret = 0;
+    if( pCtx == nullptr || pElem.IsEmpty() ||
+        pElemType.IsEmpty() )
+        return -EINVAL;
+    return ret;
+}
+
 gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
     CStSymbolicVariableRef* pRef, enumSymKind iKind )
 {
@@ -488,11 +500,29 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
                 pelem->m_pDeclNode = pType;
                 pCurType = pType;
             }
+            else if( pElem->GetClsid() ==
+                clsid( CStInvocationExpr ) )
+            {
+                continue;
+            }
             else
             {
                 // TODO: emit unexpected error
                 ret = -EINVAL;
                 break;
+            }
+            if( iElem < vecChain.size() )
+            {
+                auto pParams = vecChain[ iElem ];
+                if( pParams->GetClsid() ==
+                    clsid( CStInvocationExpr ) )
+                {
+                    ObjPtr pType = pCurType;
+                    ret = ResolveStInvocation( pCtx,
+                        pElem, pType, pParams );
+                    if( ERROR( ret ) )
+                        break;
+                }
             }
         }
         if( ERROR( ret ) )
