@@ -1783,6 +1783,7 @@ gint32 CStExpressionNode::ResolveSymbol(
 {
     if( m_pSubExpr.IsEmpty() )
         return ERROR_FALSE;
+
     ObjPtr pCurExpr = m_pSubExpr;
     if( true )
     {
@@ -1792,17 +1793,17 @@ gint32 CStExpressionNode::ResolveSymbol(
         pue = pCurExpr;
         if( pue )
             return pue->ResolveSymbol(
-                pctx, iKind);
+                pctx, symUnknown);
 
         pbe = pCurExpr;
         if( pbe )
             return pbe->ResolveSymbol(
-                pctx, iKind);
+                pctx, symUnknown);
 
         ppe = pCurExpr;
         if( ppe )
             return ppe->ResolveSymbol(
-                pctx, iKind);
+                pctx, symUnknown);
     }
     return false;
 }
@@ -3334,7 +3335,7 @@ gint32 CStSymbolicVariableRef::ResolveSymbol(
 {
     return primary_expr::ResolveStSymbolicVariableRef(
         reinterpret_cast< CStParseContext* >( pctx ),
-        this, iKind );
+        this, symUnknown );
 }
 
 bool CStMemberAccessExpr::IsSymbolResolved() const

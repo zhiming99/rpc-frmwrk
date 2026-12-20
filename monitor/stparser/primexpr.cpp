@@ -384,6 +384,7 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
         }
 
         // the type the remaining path starts from
+        auto& vecChain = pRef->m_vecMultiElemChain;
         CStTypeDeclNode* pCurType = nullptr;
         if( pSym->m_eKind == symVariable )
         {
@@ -396,20 +397,24 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
                     pCurType = pVar->m_pType;
             }
         }
-        if( pSym->m_eKind == symProperty )
+        else if( pSym->m_eKind == symFunction )
         {
-            if( !pSym->m_pDeclNode.IsEmpty() )
+            CStFunctionDecl* pFunc = pSym->m_pDeclNode;
+            if( !pFunc->m_bReturn && vecChain.size() )
             {
-                auto& pDecl = pSym->m_pDeclNode;
-                auto cid = pDecl->GetClsid();
-                if( cid == clsid( CStPropertyDecl ) ||
-                    cid == clsid( CStPropertyPrototype ) )
-                {
-                    CStPouDeclNode* pVar = pSym->m_pDeclNode;
-                    if( !pVar->m_pReturnType.IsEmpty() )
-                        pCurType = pVar->m_pReturnType;
-                }
+                pCtx->LogError( pRef->m_pStart,
+                    "Error invalid use of function "
+                    "without return value. %s",
+                    pRef->m_strVarName.c_str() );
+                ret = -EINVAL;
+                break;
             }
+            else if( pFunc->m_pReturnType.IsEmpty() )
+            {
+                ret = -ENOENT;
+                break;
+            }
+            pCurType = pFunc->m_pReturnType;
         }
         else
         {
@@ -419,7 +424,6 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
         // resolve the type along the multi-element chain;
         // the components cut off the name above are already
         // its leading elements
-        auto& vecChain = pRef->m_vecMultiElemChain;
         size_t iElem = 0;
         while( iElem < vecChain.size() )
         {
@@ -503,7 +507,13 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
             else if( pElem->GetClsid() ==
                 clsid( CStInvocationExpr ) )
             {
-                continue;
+                CStInvocationExpr* pInv = pElem; 
+                if( pInv->m_strMethod.size() )
+                {
+                }
+                else
+                {
+                }
             }
             else
             {

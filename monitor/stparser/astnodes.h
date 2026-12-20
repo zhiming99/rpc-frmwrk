@@ -333,6 +333,7 @@ struct CStSubscriptList : public CStExprBase
 
     // ObjPtr m_pIndex;
     std::vector< ObjPtr > m_vecIndices;
+    gint32 m_iRefRank = 0;
 
     CStSubscriptList() : super()
     { SetClassId( clsid( CStSubscriptList ) ); }
@@ -382,6 +383,10 @@ struct CStMemberAccessExpr : public CStExprBase
 
     // struct declare node
     ObjPtr m_pDeclNode;
+
+    // for property_set if exists
+    ObjPtr m_pDeclNode_s; 
+
     std::string m_strMember;
     gint32 m_iRefRank = 0;
 
@@ -410,6 +415,7 @@ struct CStInvocationExpr : public CStExprBase
     ObjPtr m_pDeclNode;
     gint32 m_iRefRank = 0;
     ObjPtr m_pParamList;
+    stdstr m_strMethod;
 
     CStInvocationExpr() : super()
     { SetClassId( clsid( CStInvocationExpr ) ); }
@@ -1796,6 +1802,7 @@ struct CStPouDeclNode : public CStTypeDeclNode
     std::string m_strExtends;
     ObjPtr m_pBaseType;
 
+    bool m_bReturn = false;
     ObjPtr m_pReturnType;
     std::vector< ObjPtr > m_vecVariables;
     ObjPtr m_pStmtList;

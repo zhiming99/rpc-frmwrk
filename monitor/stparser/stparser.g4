@@ -408,29 +408,19 @@ symbolic_variable returns [ ObjPtr pExpr ]
     {{
         auto psvr = ( CStSymbolicVariableRef*)$iv.pSymVar;
 
-        ObjPtr pItem;
-        pItem.NewObj( clsid( CStInvocationExpr ) );
-        auto pinv = ( CStInvocationExpr* )pItem;
         if( $cl.ctx )
-        {
-            pinv->m_iRefRank = $cl.iCount;
-            pinv->m_pParamList = psvr->m_pParamList;
-            psvr->m_pParamList.Clear();
-            pinv->SetParent( psvr );
-        }
-        auto& vecElems = psvr->m_vecMultiElemChain;
-        vecElems.push_back( pItem );
+            psvr->m_iRefRank = $cl.iCount;
 
+        auto& vecElems = psvr->m_vecMultiElemChain;
         if( $melc.ctx && !$melc.pvecMec.IsEmpty() )
         {
             auto& vecnes =
                 ( *ObjVecPtr( $melc.pvecMec ))();
-            vecElems.insert( vecElems.end(),
-                vecnes.begin(), vecnes.end() );
+            vecElems = vecnes;
             if( vecnes.size() )
             {
                 CStAstNodeBase* p = vecnes[ 0 ];
-                p->SetParent( pinv );
+                p->SetParent( psvr );
             }
         }
         $pExpr = $iv.pSymVar;
@@ -483,6 +473,9 @@ keywords_var_name
 multi_elem_chain returns [ ObjPtr pvecMec ]
     : me+= multi_elem_item+
     {{
+        auto pParser =
+            static_cast< CStParser* >( this );
+        auto pCtx = pParser->GetParseContext();
         ObjVecPtr pvecMec( true );
         auto& vecMec = ( *pvecMec )();
         for( auto* pe : $me )
@@ -490,17 +483,67 @@ multi_elem_chain returns [ ObjPtr pvecMec ]
             if( pe != nullptr && !pe->pItem.IsEmpty() )
                 vecMec.push_back( pe->pItem );
         }
-        for( auto itr = vecMec.rbegin();
-            itr != vecMec.rend(); itr++ )
+        $pvecMec = pvecMec;
+        gint32 ret = 0;
+        if( vecMec.size() >= 2 )
         {
-            if( itr + 1 != vecMec.rend() )
+            auto next = vecMec.begin() + 1;
+            auto prev = vecMec.end();
+            do{
+                ObjPtr& p1 = *next;
+                ObjPtr& p0 = *prev; 
+                // merge the invocation spanning two
+                // elemenents
+                if( p0->GetClsid() !=
+                    clsid( CStMemberAccessExpr ) )
+                {
+                    prev++;
+                    next++;
+                    continue;
+                }
+                if( p1->GetClsid() != 
+                    clsid( CStInvocationExpr ) )
+                {
+                    prev++;
+                    next++;
+                    continue;
+                }
+                CStInvocationExpr* pinv = p1;
+                CStMemberAccessExpr* pmem = p0;
+                if( pmem->m_iRefRank )
+                {
+                    ret = -EINVAL;
+                    pCtx->LogError( pmem->m_pStart,
+                        "invalid dereference opeartor" );
+                }
+                pinv->m_strMethod = pmem->m_strMember;
+                pinv->SetTokens(
+                    pmem->m_pStart, pinv->m_pStop );
+
+                next=prev=vecMec.erase( prev );
+                if( std::distance( prev,
+                    vecMec.end() ) <= 2 )
+                    break;
+
+                next += 2;
+                prev += 1;
+
+            }while( next != vecMec.end() );
+        }
+
+        if( SUCCEEDED( ret ) )
+        {
+            for( auto itr = vecMec.rbegin();
+                itr != vecMec.rend(); itr++ )
             {
-                CStAstNodeBase* pChild = *itr;
-                CStAstNodeBase* pParent = *(itr+1);
-                pChild->SetParent( pParent );
+                if( itr + 1 != vecMec.rend() )
+                {
+                    CStAstNodeBase* pChild = *itr;
+                    CStAstNodeBase* pParent = *(itr+1);
+                    pChild->SetParent( pParent );
+                }
             }
         }
-        $pvecMec = pvecMec;
     }}
     ;
 
@@ -512,6 +555,17 @@ multi_elem_item returns [ ObjPtr pItem ]
         // references
         // returns an ObjVecPtr
         $pItem = $sl.pExprList;
+        auto pItem = ( CStSubscriptList* )$pItem;
+        if( $cl.ctx )
+        {
+            pItem->m_iRefRank = $cl.iCount;
+            pItem->SetTokens( $sl.start, $cl.stop );
+        }
+        else
+        {
+            pItem->SetTokens(
+                $sl.start, $sl.stop );
+        }
     }
     | sv=struct_variable
     {
@@ -524,11 +578,19 @@ multi_elem_item returns [ ObjPtr pItem ]
         $pItem.NewObj( clsid( CStInvocationExpr ) );
         auto pinv = ( CStInvocationExpr* )$pItem;
         if( $cl.ctx )
+        {
             pinv->m_iRefRank = $cl.iCount;
+            pinv->SetTokens( $pl.start, $cl.stop );
+        }
+        else
+        {
+            pinv->SetTokens( $pl.start, $pl.stop );
+        }
         pinv->m_pParamList = $pl.pParamList;
     }
     ;
 
+/* unreachable rule */
 method_call returns [ ObjPtr pSymVar ]
     :TOK_DOT name=method_name pl=param_list
     {
@@ -2167,10 +2229,65 @@ property_var_decl
 // Function Declaration
 // ============================================================
 
-func_decl
-    : TOK_FUNCTION opt_internal derived_func_name
-      opt_data_type_access
-      using_directive_list?
+func_decl returns [ ObjPtr pDecl ]
+    : TOK_FUNCTION intro=opt_internal name=derived_func_name
+      dta=opt_data_type_access
+      udl=using_directive_list?
+      {{
+          auto pParser =
+              static_cast< CStParser* >( this );
+          auto pCtx = pParser->GetParseContext();
+          auto& ost = pCtx->m_oSymTab;
+
+          ObjPtr pObj;
+          pObj.NewObj( clsid( CStFunctionDecl ) );
+          auto pfb = ( CStFunctionDecl* )pObj;
+          std::string strName = $name.ctx->getText();
+          pfb->m_iTypeId = stparser::TOK_FUNCTION;
+          pfb->m_iDirectType = stparser::TOK_FUNCTION;
+          pfb->m_bInternal =
+              ( $intro.ctx->TOK_INTERNAL() != nullptr );
+
+          if( !$dta.pDataInfo.IsEmpty() )
+          {
+              pfb->m_bReturn = true;
+              ObjPtr pTypeNode;
+              gint32 ret = type_decl::BuildStTypeNode(
+                  $dta.pDataInfo, pTypeNode, pCtx ); 
+              if( SUCCEEDED( ret ) )
+                  pfb->m_pReturnType = pTypeNode;
+              else if( ERROR( ret ) )
+              {
+                  pCtx->LogError( $dta.start,
+                      "Error: unexpected error '%s'(%d)",
+                      $dta.ctx->getText(), ret );
+              }
+          }
+          USINGS_ARR vecUsings;
+          if( $udl.ctx != nullptr )
+              vecUsings = $udl.vecUsings;
+          pfb->m_vecUsings = vecUsings;
+
+          // declare the FB before its members are parsed, so
+          // THIS/SUPER and forward references can bind while
+          // the POU scope is current
+          auto pSym = ost.DeclareScopeOwner(
+              symFunction, scopePou,
+              strName, pObj, vecUsings );
+          if( pSym.IsEmpty() )
+          {
+              pCtx->LogError( $name.start,
+                  "Error: '%s' already defined",
+                  strName.c_str() );
+              // keep the members out of the enclosing scope
+              ost.PushScope( scopePou, strName );
+          }
+          else
+          {
+              pfb->m_pSymbol = pSym;
+          }
+          $pDecl = pObj;
+      }}
       func_var_decls_set*
       func_body
       TOK_END_FUNCTION
@@ -3782,6 +3899,7 @@ method_prototype returns [ ObjPtr pDecl ]
         ppd->m_iDirectType = ppd->m_iTypeId;
         if( !$dta.pDataInfo.IsEmpty() )
         {
+            ppd->m_bReturn = true;
             ObjPtr pTypeNode;
             gint32 ret = type_decl::BuildStTypeNode(
                 $dta.pDataInfo, pTypeNode, pCtx ); 
@@ -3836,6 +3954,7 @@ property_prototype returns [ ObjPtr pDecl ]
 
         if( !$dta.pDataInfo.IsEmpty() )
         {
+            ppd->m_bReturn = true;
             if( ppd->m_iTypeId ==
                 stparser::TOK_PROPERTY_GET )
             {
@@ -4312,6 +4431,7 @@ method_decl returns [ ObjPtr pDecl ]
 
         if( !$dta.pDataInfo.IsEmpty() )
         {
+            pmd->m_bReturn = true;
             ObjPtr pTypeNode;
             gint32 ret = type_decl::BuildStTypeNode(
                 $dta.pDataInfo, pTypeNode, pCtx ); 
@@ -4775,6 +4895,8 @@ property_decl returns [ ObjPtr pDecl ]
 
         if( !$dta.pDataInfo.IsEmpty() )
         {
+            if( ppd->m_iTypeId == TOK_PROPERTY_GET )
+                ppd->m_bReturn = true;
             gint32 ret = 0;
             ObjPtr pTypeNode;
             ret = type_decl::BuildStTypeNode(
