@@ -2986,6 +2986,12 @@ gint32 CStPropertyDecl::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 { return ERROR_NOT_IMPL; }
 
+bool CStPropertyDecl::IsGetter() const
+{
+    return m_iTypeId ==
+        stparser::TOK_PROPERTY_GET;
+}
+
 bool CStMethodDecl::IsSymbolResolved() const
 { return false; }
 
@@ -2999,6 +3005,12 @@ bool CStPropertyPrototype::IsSymbolResolved() const
 gint32 CStPropertyPrototype::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 { return ERROR_NOT_IMPL; }
+
+bool CStPropertyPrototype::IsGetter() const
+{
+    return m_iTypeId ==
+        stparser::TOK_PROPERTY_GET;
+}
 
 bool CStMethodPrototype::IsSymbolResolved() const
 { return false; }

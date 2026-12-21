@@ -2289,9 +2289,58 @@ func_decl returns [ ObjPtr pDecl ]
           $pDecl = pObj;
       }}
       func_var_decls_set*
-      func_body
+      body=func_body
       TOK_END_FUNCTION
-    ;
+      {{
+          auto pParser =
+              static_cast< CStParser* >( this );
+          auto pCtx = pParser->GetParseContext();
+          auto& ost = pCtx->m_oSymTab;
+          auto pfb = ( CStFunctionDecl* )$pDecl;
+          if( pfb != nullptr )
+          {
+              auto pSym = pfb->m_pSymbol;
+              if( pSym != nullptr )
+                  pSym->SetTokens( $TOK_FUNCTION,
+                      $TOK_END_FUNCTION);
+
+              pfb->m_pStmtList = $body.pStmtList;
+              gint32 ret = pfb->ResolveSymbol(
+                  pCtx, symFunction );
+              if( ret == -ENOENT )
+              {
+                  ret = ost.AddUnsolved( $pDecl,
+                  ([]( ObjPtr& pObj, void* pctx )->gint32
+                  {
+                      gint32 ret = 0;
+                      auto pCtx = reinterpret_cast
+                          < CStParseContext* >( pctx );
+                      auto& ost = pCtx->m_oSymTab;
+                      auto pfb = ( CStFunctionDecl* )pObj;
+                      auto pSym = pfb->m_pSymbol;
+                      if( pSym )
+                      {
+                          auto pScope =
+                              ObjPtr( pSym->m_pDefScope );
+                          if( !pScope.IsEmpty() )
+                           {
+                               ost.PushScope( pScope );
+                               ret = pfb->ResolveSymbol(
+                                   pctx, symFunction );
+                               ost.PopScope();
+                           }
+                       }
+                       else
+                       {
+                           ret = -EFAULT;
+                       }
+                       return ret;
+                   }));
+                }
+                ost.PopScope();
+            }
+        }}
+      ;
 
 opt_internal
     : /* empty */
@@ -4917,22 +4966,55 @@ property_decl returns [ ObjPtr pDecl ]
                 $dta.ctx->getText() );
         }
         ppd->m_bOverride = $ovr.bOverride;
-
-        auto pSym = ost.DeclareScopeOwner(
-            symProperty, scopePou,
-            strName, pObj );
-        if( pSym.IsEmpty() )
+        auto pScope = ost.GetCurrentScope();
+        SymVector vecOut;
+        ost.LookupAllLocal( strName, vecOut );
+        bool bDup = false;
+        for( auto& elem : vecOut )
         {
-            pCtx->LogError( $name.start,
-                "Error: '%s' already defined",
-                strName.c_str() );
-            // keep the members out of the
-            // enclosing scope
-            ost.PushScope( scopePou, strName );
+            if( elem->m_eKind != symProperty )
+                continue;
+            if( elem->m_pDeclNode.IsEmpty() )
+                continue;
+            CStPropertyDecl* ppd1 =
+                elem->m_pDeclNode;
+            if( !ppd1 )
+                continue;
+            if( ppd1->m_iTypeId == ppd->m_iTypeId )
+            {
+                pCtx->LogError( $name.start,
+                    "Error: '%s' already defined",
+                    strName.c_str() );
+                // keep the members out of the
+                // enclosing scope
+                ost.PushScope( scopePou, strName );
+                bDup = true;
+                break;
+            }
+            else
+            {
+                ppd->m_pPeer = ppd1;
+                ppd1->m_pPeer = ppd;
+            }
         }
-        else
+        if( !bDup )
         {
-            ppd->m_pSymbol = pSym;
+            auto pSym = ost.DeclareScopeOwner(
+                symProperty, scopePou,
+                strName, pObj );
+            if( unlikely( pSym.IsEmpty() ) )
+            {
+                pCtx->LogError( $name.start,
+                    "Error: invalid identifier '%s' ",
+                    strName.c_str() );
+                // keep the members out of the
+                // enclosing scope
+                ost.PushScope( scopePou, strName );
+            }
+            else
+            {
+                ppd->m_pSymbol = pSym;
+            }
         }
         $pDecl = pObj;
     }}

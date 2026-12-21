@@ -384,9 +384,6 @@ struct CStMemberAccessExpr : public CStExprBase
     // struct declare node
     ObjPtr m_pDeclNode;
 
-    // for property_set if exists
-    ObjPtr m_pDeclNode_s; 
-
     std::string m_strMember;
     gint32 m_iRefRank = 0;
 
@@ -1899,6 +1896,7 @@ struct CStPropertyDecl : public CStPouDeclNode
 
     enumVarAccessType m_eAccessType;
     bool m_bOverride = false;
+    CStPropertyDecl* m_pPeer = nullptr;
 
     CStPropertyDecl() : super(),
         m_eAccessType(vaPublic)
@@ -1908,6 +1906,12 @@ struct CStPropertyDecl : public CStPouDeclNode
     bool IsSymbolResolved() const override;
     gint32 ResolveSymbol(
         void* pctx, enumSymKind iKind ) override;
+    inline const CStPropertyDecl* GetPeer() const
+    { return m_pPeer; }
+    inline CStPropertyDecl* GetPeer()
+    { return m_pPeer; }
+
+    bool IsGetter() const;
 };
 
 struct CStMethodDecl : public CStPropertyDecl
@@ -1996,11 +2000,19 @@ struct CStPropertyPrototype : public CStPouDeclNode
 {
     typedef CStPouDeclNode super;
 
+    CStPropertyPrototype* m_pPeer = nullptr;
     CStPropertyPrototype() : super()
     { SetClassId( clsid( CStPropertyPrototype ) ); }
     bool IsSymbolResolved() const;
     gint32 ResolveSymbol( void* pctx,
         enumSymKind iSymKind ) override;
+
+    inline const CStPropertyPrototype* GetPeer() const
+    { return m_pPeer; }
+    inline CStPropertyPrototype* GetPeer()
+    { return m_pPeer; }
+
+    bool IsGetter() const;
 
     virtual std::string GetNodeInfo() const override;
 };

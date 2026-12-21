@@ -30,6 +30,13 @@ using namespace rpcf;
 namespace stc
 {
 
+bool AllowOverload( enumSymKind iKind )
+{
+    if( iKind & symProperty )
+        return true;
+    return false;
+}
+
 gint32 CStScope::AddSymbol( SymPtr pSymbol )
 {
     gint32 ret = 0;
@@ -43,11 +50,16 @@ gint32 CStScope::AddSymbol( SymPtr pSymbol )
         if( pSym == nullptr ||
             pSym->m_strName.empty() )
         {
-            ret = -ENOENT;
+            ret = -EINVAL;
             break;
         }
-        auto& vec = m_mapSymbols[ pSym->m_strName ];
-        if( !vec.empty() )
+        auto& vec =
+            m_mapSymbols[ pSym->m_strName ];
+
+        bool bOverload =
+            AllowOverload( pSym->m_eKind );
+
+        if( !bOverload )
         {
             for( auto elem : vec )
             {
@@ -57,9 +69,9 @@ gint32 CStScope::AddSymbol( SymPtr pSymbol )
                     break;
                 }
             }
+            if( ERROR( ret ) )
+                break;
         }
-        if( ERROR( ret ) )
-            break;
         pSym->m_pScope = this;
         vec.push_back( pSymbol );
     }while( 0 );
