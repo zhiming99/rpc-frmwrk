@@ -98,6 +98,7 @@ enum {
     // 1: the Variant value, e.g. the bit number
     propStMbaValue = rpcf::propReservedEnd + 1024 + 15,
     propStOverlap = rpcf::propReservedEnd + 1024 + 16,
+    propStRefTypeInfo = rpcf::propReservedEnd + 1024 + 17,
 };
 
 // Values of propStNumFlag for a TOK_REAL literal
