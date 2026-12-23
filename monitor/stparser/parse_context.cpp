@@ -2073,7 +2073,8 @@ gint32 ResolveInplaceTypeRef( void* pctx,
         pSym );
     if( ERROR( ret ) )
         return ret;
-    if( pSym.IsEmpty() || pSym->m_pDeclNode.IsEmpty() )
+    if( pSym.IsEmpty() ||
+        pSym->m_pDeclNode.IsEmpty() )
         return -ENOENT;
 
     // an unnamed in-place declaration shares the

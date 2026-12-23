@@ -3248,6 +3248,7 @@ array_elem_init_value returns [ ObjPtr pElemInit ]
     {  $pElemInit = $ai.pTypeInit; }
     ;
 
+/* unused rule */
 struct_type_decl
     : struct_type_name TOK_COLON struct_decl
     ;
@@ -3445,7 +3446,7 @@ ref_type_decl returns [ ObjPtr pTypeDecl ]
             auto& ost = pCtx->m_oSymTab;
 
             ObjPtr pNode;
-            ret = stc::type_decl::BuildStRefTypeNode(
+            ret = stc::type_decl::BuildStTypeNode(
                 $rsi.pTypeInfo, pNode );
             if( ERROR( ret ) )
             {
@@ -4976,11 +4977,11 @@ property_decl returns [ ObjPtr pDecl ]
                 continue;
             if( elem->m_pDeclNode.IsEmpty() )
                 continue;
-            CStPropertyDecl* ppd1 =
-                elem->m_pDeclNode;
+            CStPropertyDecl* ppd1 = elem->m_pDeclNode;
             if( !ppd1 )
                 continue;
-            if( ppd1->m_iTypeId == ppd->m_iTypeId )
+            if( ppd1->m_iTypeId == ppd->m_iTypeId ||
+                ppd1->m_pPeer != nullptr )
             {
                 pCtx->LogError( $name.start,
                     "Error: '%s' already defined",
@@ -4991,11 +4992,9 @@ property_decl returns [ ObjPtr pDecl ]
                 bDup = true;
                 break;
             }
-            else
-            {
-                ppd->m_pPeer = ppd1;
-                ppd1->m_pPeer = ppd;
-            }
+            ppd->m_pPeer = ppd1;
+            ppd1->m_pPeer = ppd;
+            break;
         }
         if( !bDup )
         {

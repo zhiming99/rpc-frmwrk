@@ -216,14 +216,43 @@ static gint32 ResolveStMemberStep(
 }
 
 static gint32 ResolveStInvocation(
-    CStParseContext* pCtx, ObjPtr& pElem,
+    CStParseContext* pCtx, ObjPtr& pInvElem,
     ObjPtr& pElemType,
     ObjPtr& pParams )
 {
     gint32 ret = 0;
-    if( pCtx == nullptr || pElem.IsEmpty() ||
+    if( pCtx == nullptr || pInvElem.IsEmpty() ||
         pElemType.IsEmpty() )
         return -EINVAL;
+    do{
+        CStInvocationExpr* pInv = pInvElem; 
+        if( pInv == nullptr )
+        {
+            ret = -EFAULT;
+            break;
+        }
+        if( pInv->m_strMethod.size() )
+        {
+            CStPouDeclNode* pou = pElemType;
+            if( pou == nullptr )
+            {
+                ret = -EFAULT;
+                break;
+            }
+            // interface, class, or fb
+            ObjPtr pDecl;
+            ret = pou->LookupMember( pCtx,
+                pInv->m_strMethod, pDecl );
+            if( ERROR( ret ) )
+                break;
+            CStTypeDeclNode* ptd = pDecl;
+            if( ptd == nullptr ||
+                !ptd->IsSymbolResolved() )
+                ret = -ENOENT;
+            break;
+        }
+        
+    }while( 0 );
     return ret;
 }
 
@@ -448,10 +477,17 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
             }
 
             ObjPtr pElem = vecChain[ iElem++ ];
-            if( pElem->GetClsid() ==
-                clsid( CStSubscriptList ) )
+            auto iClsid = pElem->GetClsid();
+            if( iClsid == clsid( CStSubscriptList ) )
             {
-                if( pCurType->GetClsid() !=
+                auto tclsid = pCurType->GetClsid();
+                if( tclsid == clsid(
+                    CStAmbiguousTypeDeclNode ) )
+                {
+                    ret = -ENOENT;
+                    break;
+                }
+                else if( tclsid !=
                     clsid( CStArrayTypeDeclNode ) )
                 {
                     // TODO:emit error type mismatch
@@ -490,7 +526,7 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
                 }
                 pCurType = pCurType->m_pDirectType;
             }
-            else if( pElem->GetClsid() ==
+            else if( iClsid ==
                 clsid( CStMemberAccessExpr ) )
             {
                 auto pelem = ( CStMemberAccessExpr* )pElem;
@@ -504,35 +540,23 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
                 pelem->m_pDeclNode = pType;
                 pCurType = pType;
             }
-            else if( pElem->GetClsid() ==
+            else if( iClsid ==
                 clsid( CStInvocationExpr ) )
             {
-                CStInvocationExpr* pInv = pElem; 
-                if( pInv->m_strMethod.size() )
-                {
-                }
-                else
-                {
-                }
+                auto pInv =
+                    ( CStInvocationExpr* )pElem;
+                ObjPtr pType = pCurType;
+                ret = ResolveStInvocation(
+                    pCtx, pElem, pType,
+                    pInv->m_pParamList );
+                if( ERROR( ret ) )
+                    break;
             }
             else
             {
                 // TODO: emit unexpected error
                 ret = -EINVAL;
                 break;
-            }
-            if( iElem < vecChain.size() )
-            {
-                auto pParams = vecChain[ iElem ];
-                if( pParams->GetClsid() ==
-                    clsid( CStInvocationExpr ) )
-                {
-                    ObjPtr pType = pCurType;
-                    ret = ResolveStInvocation( pCtx,
-                        pElem, pType, pParams );
-                    if( ERROR( ret ) )
-                        break;
-                }
             }
         }
         if( ERROR( ret ) )

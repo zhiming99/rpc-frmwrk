@@ -913,95 +913,162 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
     ObjPtr& pTypeNode, void* pctx )
 {
     pTypeNode.Clear();
-    if( pTypeInfo.IsEmpty() )
+    if( pTypeInfo.IsEmpty() || pctx == nullptr )
         return -EINVAL;
 
-    CParamList oInfo( ( IConfigDb* )pTypeInfo );
-    gint32 iType = -1;
-    gint32 ret = oInfo.GetIntProp(
-        1, ( guint32& )iType );
-    if( ERROR( ret ) )
-        return -EINVAL;
+    gint32 ret = 0;
+    gint32 iRank = 0;
+    ObjPtr pTypeInit;
+    do{
+        gint32 iType = -1;
+        CParamList oInfo( ( IConfigDb* )pTypeInfo );
 
-    // a reference is marked by its rank in the type
-    // data, and must be checked before the referenced
-    // type's own kind
-    ObjPtr pTypeData;
-    oInfo.GetObjPtr( propStTypeData, pTypeData );
-    if( !pTypeData.IsEmpty() )
-    {
-        CParamList oData( ( IConfigDb* )pTypeData );
-        gint32 iRank = 0;
-        if( SUCCEEDED( oData.GetIntProp(
-            propStRefRank, ( guint32& )iRank ) ) )
-            return BuildStRefTypeNode(
-                pTypeInfo, pTypeNode );
-    }
+        ret = oInfo.GetIntProp(
+            1, ( guint32& )iType );
 
-    // an in-place declaration of a named type shares
-    // the declared type's node, so an alias of an
-    // array or a struct keeps its identity for the
-    // code generator
-    if( IsDerivedType( iType ) && pctx != nullptr )
-    {
-        ObjPtr pTypeInit;
-        oInfo.GetObjPtr( propStTypeInit, pTypeInit );
-        stdstr strName;
-        oInfo.GetStrProp( 0, strName );
-        if( pTypeInit.IsEmpty() && !strName.empty() )
+        if( ERROR( ret ) )
         {
-            ObjPtr pTarget;
-            // the bare name may be a data type, an FB,
-            // a class or an interface instance type
-            ret = ResolveInplaceTypeRef(
-                pctx, strName, pTarget, symVarTypeMask );
-            if( SUCCEEDED( ret ) &&
-                !pTarget.IsEmpty() )
-            {
-                pTypeNode = pTarget;
-                return 0;
-            }
-            // a permanent error, not a forward reference
-            if( ret != -ENOENT )
-                return ret;
+            ret = -EINVAL;
+            break;
         }
-    }
 
-    // an inline array is marked by TOK_ARRAY in prop
-    // 1; a bare array type name goes through
-    // simple_type_access instead, see
-    // BuildStArrayTypeNode
-    if( IsArrayType( iType ) )
-        return BuildStArrayTypeNode( pTypeInfo, pTypeNode );
+        // a reference is marked by its rank in
+        // the type data, and must be checked
+        // before the referenced type's own kind
+        ObjPtr pTypeData;
+        oInfo.GetObjPtr( propStTypeData, pTypeData );
 
-    if( iType == stparser::TOK_STRUCT )
-        return BuildStStructTypeNode(
-            pTypeInfo, pTypeNode, pctx );
+        oInfo.GetObjPtr(
+            propStTypeInit, pTypeInit );
+        if( !pTypeData.IsEmpty() )
+        {
+            CParamList oData(
+                ( IConfigDb* )pTypeData );
+            ret = oData.GetIntProp(
+                propStRefRank, ( guint32& )iRank );
+            if( SUCCEEDED( ret ) && iRank > 0 )
+            {
 
-    if( IsStringType( iType ) )
-        return BuildStStringTypeNode( pTypeInfo, pTypeNode );
+                // the initializer is for the
+                // reference of the 'type' but not
+                // the 'type'
+                oInfo.RemoveProperty( propStTypeInit );
+            }
+        }
 
-    // a subrange spec carries its CStSubrangeNode in
-    // the type data; an elementary name alone has no
-    // other marker
-    if( !pTypeData.IsEmpty() &&
-        pTypeData->GetClsid() == clsid( CStSubrangeNode ) )
-        return BuildStSubrangeTypeNode( pTypeInfo, pTypeNode );
+        // an in-place declaration of a named type
+        // shares the declared type's node, so an
+        // alias of an array or a struct keeps its
+        // identity for the code generator
+        if( IsDerivedType( iType ) )
+        {
+            stdstr strType;
+            oInfo.GetStrProp( 0, strType );
+            if( strType.size() )
+            {
+                ObjPtr pTarget;
+                // the bare name may be a data
+                // type, an FB, a class or an
+                // interface instance type
+                ret = ResolveInplaceTypeRef(
+                    pctx, strType, pTarget,
+                    symVarTypeMask );
 
-    // TODO: Build fb_type or interface_type node
+                if( SUCCEEDED( ret ) )
+                {
+                    pTypeNode = pTarget;
+                    break;
+                }
+                // a permanent error, not a
+                // forward reference
+                if( ret != -ENOENT )
+                    break;
 
-    ret = BuildStSimpleTypeNode( pTypeInfo, pTypeNode );
-    if( SUCCEEDED( ret ) && pctx != nullptr &&
-        !pTypeNode.IsEmpty() &&
-        pTypeNode->GetClsid() ==
-            clsid( CStAmbiguousTypeDeclNode ) )
+                pTypeNode.NewObj(
+                    clsid( CStAmbiguousTypeDeclNode ) );
+                CStTypeDeclNode* ptd = pTypeNode;
+                ptd->m_oTypeRef = { strType, nullptr };
+                ptd->m_iTypeId = iType;
+
+                if( !pTypeData.IsEmpty() )
+                    ptd->m_pTypeData = pTypeData;
+
+                if( IsDirectType( iType ) )
+                    ptd->m_iDirectType = iType;
+
+                if( iRank == 0 &&
+                    !pTypeInit.IsEmpty() )
+                    ptd->m_pTypeInit = pTypeInit;
+            }
+            else
+            {
+                // TODO: emit unexpect error
+                ret = -EINVAL;
+            }
+            break;
+        }
+
+        // an inline array is marked by TOK_ARRAY
+        // in prop 1; a bare array type name goes
+        // through simple_type_access instead, see
+        // BuildStArrayTypeNode
+        if( IsArrayType( iType ) )
+        {
+            ret = BuildStArrayTypeNode(
+                pTypeInfo, pTypeNode );
+            break;
+        }
+
+        if( iType == stparser::TOK_STRUCT )
+        {
+            ret = BuildStStructTypeNode(
+                pTypeInfo, pTypeNode, pctx );
+            break;
+        }
+
+        if( IsStringType( iType ) )
+        {
+            ret = BuildStStringTypeNode(
+                pTypeInfo, pTypeNode );
+            break;
+        }
+
+        // a subrange spec carries its
+        // CStSubrangeNode in the type data; an
+        // elementary name alone has no other
+        // marker
+        if( !pTypeData.IsEmpty() &&
+            pTypeData->GetClsid() == clsid( CStSubrangeNode ) )
+        {
+            ret = BuildStSubrangeTypeNode(
+                pTypeInfo, pTypeNode );
+            break;
+        }
+
+        // TODO: Build fb_type or interface_type node
+
+        ret = BuildStSimpleTypeNode(
+            pTypeInfo, pTypeNode );
+        if( SUCCEEDED( ret ) && pctx != nullptr &&
+            !pTypeNode.IsEmpty() &&
+            pTypeNode->GetClsid() ==
+                clsid( CStAmbiguousTypeDeclNode ) )
+        {
+            // a forward reference: retry once the
+            // remaining declarations are in the
+            // symbol table
+            auto pCtx = reinterpret_cast
+                < CStParseContext* >( pctx );
+            pCtx->m_oSymTab.AddUnsolved(
+                pTypeNode, ResolveTypeDecl, nullptr );
+        }
+    }while( 0 );
+
+    if( SUCCEEDED( ret ) && iRank > 0 )
     {
-        // a forward reference: retry once the remaining
-        // declarations are in the symbol table
-        auto pCtx = reinterpret_cast
-            < CStParseContext* >( pctx );
-        pCtx->m_oSymTab.AddUnsolved(
-            pTypeNode, ResolveTypeDecl, nullptr );
+        CStTypeDeclNode* pNode = pTypeNode;
+        pNode->m_iRefRank = iRank;
+        pNode->m_pTypeInit = pTypeInit;
     }
     return ret;
 }
