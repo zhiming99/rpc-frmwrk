@@ -22,8 +22,9 @@ fi
 
 tee /etc/nginx/conf.d/ssl.conf << EOF
 server {
-    listen 443 http2 ssl;
-    listen [::]:443 http2 ssl;
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
 
     server_name example.com;
 
