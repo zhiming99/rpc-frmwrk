@@ -88,5 +88,8 @@ tee /etc/nginx/default.d/ssl-redirect.conf <<EOF
 return 301 https://\$host\$request_uri/;
 EOF
 
-kill -3 `pidof nginx`
+nginx -s stop || true
+while pidof nginx > /dev/null; do
+  sleep 0.2
+done
 nginx
