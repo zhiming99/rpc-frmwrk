@@ -92,11 +92,12 @@ ObjPtr BuildStValueRefNode(
     {
         // 'Type#name': the qualifier must name a data type
         std::vector< stdstr > vecComps =
-            ost.BreakdownQualified( pref->m_strQualified );
+            ost.BreakdownQualified(
+                pref->m_strQualified );
         auto pScope = ost.GetCurrentScope();
-        ret = ResolveTypeToDirectType( pCtx, vecComps,
-            symDataType, pScope, pSym, iType,
-            pDirectType );
+        ret = ResolveTypeToDirectType(
+            pCtx, vecComps, symDataType, pScope,
+            pSym, iType, pDirectType );
         if( ERROR( ret ) || pSym.IsEmpty() )
             return MakeStAmbiguousValueRef(
                 szRefText, pStart, pStop );
@@ -106,8 +107,8 @@ ObjPtr BuildStValueRefNode(
         // bare name: could be an enum value, a named value or
         // a variable
         gint32 iOffset = -1;
-        ret = ResolveSymbolicRef( pCtx, pref->m_strValue,
-            pSym, iOffset );
+        ret = ResolveSymbolicRef( pCtx,
+            pref->m_strValue, pSym, iOffset );
         if( ERROR( ret ) || pSym.IsEmpty() ||
             pSym->m_pDeclNode.IsEmpty() )
             return MakeStAmbiguousValueRef(
