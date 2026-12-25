@@ -322,8 +322,8 @@ def Config_Nginx( initCfg : object ) -> int:
         bOld = True
     if bOld:
         strListen = '''server {{
-    listen {WsPortNum} http2 ssl;
-    listen [::]:{WsPortNum} http2 ssl;
+    listen {WsPortNum} ssl;
+    listen [::]:{WsPortNum} ssl;
     '''
     else:
         strListen = '''server {{
