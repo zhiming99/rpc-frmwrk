@@ -1299,10 +1299,8 @@ gint32 ResolveTypeRef( CStParseContext* pCtx,
     // level by level: at each lexical level its own
     // declarations are tried first, then its USING lists,
     // and only then the enclosing scope is visited.
-    ScopePtr pStartScope = (
-        pCurScope == nullptr ?
-        ost.GetCurrentScope():
-        ScopePtr( pCurScope ) );
+    ScopePtr pStartScope = ( pCurScope == nullptr ?
+        ost.GetCurrentScope(): ScopePtr( pCurScope ) );
     pCurScope = pStartScope;
 
     // Resolve strName through the USING lists of one scope.
@@ -1891,8 +1889,8 @@ bool IsDirectType( gint32 iType )
     return false;
 }
 
-bool IsRefType( gint32 iType )
-{ return iType == stparser::TOK_REF_TO; }
+bool IsRefType( CStTypeDeclNode* ptd )
+{ return ptd->m_iRefRank > 0; }
 
 bool IsArrayType( gint32 iType )
 { return iType == stparser::TOK_ARRAY; }
@@ -1928,7 +1926,6 @@ gint32 ResolveTypeToDirectType(
 
     do{
         SymPtr pCurSym;
-        CStTypeDeclNode* ptd1 = nullptr;
         iType = -1;
 
         ret = ResolveTypeRef( pCtx,
@@ -2006,29 +2003,18 @@ LBL_RESOLVE_SYMBOL:
             break;
         }
 
-        // declared from a derived type W/O direct
-        // type initialization
-        if( IsDerivedType( ptd->m_iTypeId ) &&
+        if( IsRefType( ptd ) )
+        {
+            ret = -ENOENT;
+            break;
+        }
+        else if( IsDerivedType( ptd->m_iTypeId ) &&
             ptd->m_oTypeRef.second != nullptr )
         {
+            // declared from a derived type W/O direct
+            // type initialization
             pCurSym = ptd->m_oTypeRef.second;
             ret = 0;
-            goto LBL_RESOLVE_SYMBOL;
-        }
-        else if( IsRefType( ptd->m_iTypeId ) )
-        {
-            if( ptd->m_oTypeRef.second == nullptr )
-                break;
-            pCurSym = ptd->m_oTypeRef.second;
-            if( ptd1 == nullptr )
-            {
-                ptd1 = ptd;
-                ptd1->m_iRefRank = 1;
-            }
-            else
-            {
-                ptd1->m_iRefRank++;
-            }
             goto LBL_RESOLVE_SYMBOL;
         }
         else if( IsArrayType( ptd->m_iTypeId ) )
@@ -2084,8 +2070,11 @@ gint32 ResolveInplaceTypeRef( void* pctx,
     // node, so report a retryable miss instead and let
     // the caller build its own placeholder
     if( pSym->m_pDeclNode->GetClsid() ==
-        clsid( CStAmbiguousTypeDeclNode ) )
+         clsid( CStAmbiguousTypeDeclNode ) )
+    {
+        pTarget = pSym->m_pDeclNode;
         return -ENOENT;
+    }
 
     pTarget = pSym->m_pDeclNode;
     return 0;
@@ -2221,10 +2210,11 @@ gint32 ResolveTypeDecl(
                 if( SUCCEEDED( ret ) )
                 {
                     pObj = pNewNode;
-                    // the ambiguous node only resolved the
-                    // type reference; the concrete node still
-                    // has to resolve its initializer, the
-                    // array bounds, the member types, etc.
+                    // the ambiguous node only resolved
+                    // the type reference; the concrete
+                    // node still has to resolve its
+                    // initializer, the array bounds,
+                    // the member types, etc.
                     CStTypeDeclNode* pNew = pObj;
                     if( pNew != nullptr )
                         ret = pNew->ResolveSymbol(
@@ -2239,9 +2229,10 @@ gint32 ResolveTypeDecl(
         ret = func( pObj, pctx );
         if( ret == -ENOENT )
         {
-            // a forward reference: retry after the parse.
-            // Read the node back from pObj: the closure may
-            // have replaced it, and the old node may be gone.
+            // a forward reference: retry after the
+            // parse.  Read the node back from pObj:
+            // the closure may have replaced it, and
+            // the old node may be gone.
             auto pCtx = reinterpret_cast
                 < CStParseContext* >( pctx );
             auto& ost = pCtx->m_oSymTab;

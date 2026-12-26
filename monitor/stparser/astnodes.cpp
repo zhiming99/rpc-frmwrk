@@ -33,6 +33,21 @@ using namespace rpcf;
 #include "stsymtab.h"
 #include "st_parser_ext.h"
 
+#define BEGIN_CYCLIC_CHECK( _iClsid ) \
+gint32 ret;\
+if( CheckCyclic( _iClsid ) ) \
+{ \
+    ret = BeginResolve(); \
+    if( ERROR( ret ) ) \
+        return ret; \
+    if( ret == 1 ) \
+        return 0; \
+}
+
+#define END_CYCLIC_CHECK( _iClsid ) \
+if( CheckCyclic( _iClsid ) ) \
+    EndResolve( ret )
+
 namespace stc
 {
 
@@ -921,6 +936,7 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
     ObjPtr pTypeInit;
     do{
         gint32 iType = -1;
+        stdstr strType;
         CParamList oInfo( ( IConfigDb* )pTypeInfo );
 
         ret = oInfo.GetIntProp(
@@ -932,6 +948,12 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
             break;
         }
 
+        oInfo.GetStrProp( 0, strType );
+        if( ERROR( ret ) )
+        {
+            ret = -EINVAL;
+            break;
+        }
         // a reference is marked by its rank in
         // the type data, and must be checked
         // before the referenced type's own kind
@@ -952,7 +974,8 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
                 // the initializer is for the
                 // reference of the 'type' but not
                 // the 'type'
-                oInfo.RemoveProperty( propStTypeInit );
+                oInfo.RemoveProperty(
+                    propStTypeInit );
             }
         }
 
@@ -962,49 +985,55 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
         // identity for the code generator
         if( IsDerivedType( iType ) )
         {
-            stdstr strType;
-            oInfo.GetStrProp( 0, strType );
-            if( strType.size() )
+            ObjPtr pTarget;
+            // the bare name may be a data
+            // type, an FB, a class or an
+            // interface instance type
+            ret = ResolveInplaceTypeRef(
+                pctx, strType, pTarget,
+                symVarTypeMask );
+
+            if( SUCCEEDED( ret ) )
             {
-                ObjPtr pTarget;
-                // the bare name may be a data
-                // type, an FB, a class or an
-                // interface instance type
-                ret = ResolveInplaceTypeRef(
-                    pctx, strType, pTarget,
-                    symVarTypeMask );
-
-                if( SUCCEEDED( ret ) )
-                {
-                    pTypeNode = pTarget;
-                    break;
-                }
-                // a permanent error, not a
-                // forward reference
-                if( ret != -ENOENT )
-                    break;
-
-                pTypeNode.NewObj(
-                    clsid( CStAmbiguousTypeDeclNode ) );
-                CStTypeDeclNode* ptd = pTypeNode;
-                ptd->m_oTypeRef = { strType, nullptr };
-                ptd->m_iTypeId = iType;
-
-                if( !pTypeData.IsEmpty() )
-                    ptd->m_pTypeData = pTypeData;
-
-                if( IsDirectType( iType ) )
-                    ptd->m_iDirectType = iType;
-
-                if( iRank == 0 &&
-                    !pTypeInit.IsEmpty() )
-                    ptd->m_pTypeInit = pTypeInit;
+                pTypeNode = pTarget;
+                break;
             }
-            else
+            // a permanent error, not a
+            // forward reference
+            if( ret != -ENOENT )
+                break;
+
+            if( !pTarget.IsEmpty() &&
+                pTypeData.IsEmpty() &&
+                pTypeInit.IsEmpty() &&
+                iRank == 0 )
             {
-                // TODO: emit unexpect error
-                ret = -EINVAL;
+                // an ambiguous node, without
+                // initializer, or ref_to
+                ret = 0;
+                pTypeNode = pTarget;
+                break;
             }
+
+            ret = 0;
+            pTypeNode.NewObj(
+                clsid( CStAmbiguousTypeDeclNode ) );
+            CStTypeDeclNode* ptd = pTypeNode;
+            ptd->m_oTypeRef = { strType, nullptr };
+            ptd->m_iTypeId = iType;
+
+            if( !pTypeData.IsEmpty() )
+                ptd->m_pTypeData = pTypeData;
+
+            if( iRank == 0 &&
+                !pTypeInit.IsEmpty() )
+                ptd->m_pTypeInit = pTypeInit;
+
+            auto pCtx = reinterpret_cast
+                < CStParseContext* >( pctx );
+            pCtx->m_oSymTab.AddUnsolved(
+                pTypeNode, ResolveTypeDecl,
+                nullptr );
             break;
         }
 
@@ -1045,7 +1074,6 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
             break;
         }
 
-        // TODO: Build fb_type or interface_type node
 
         ret = BuildStSimpleTypeNode(
             pTypeInfo, pTypeNode );
@@ -1060,7 +1088,8 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
             auto pCtx = reinterpret_cast
                 < CStParseContext* >( pctx );
             pCtx->m_oSymTab.AddUnsolved(
-                pTypeNode, ResolveTypeDecl, nullptr );
+                pTypeNode, ResolveTypeDecl,
+                nullptr );
         }
     }while( 0 );
 
@@ -1164,16 +1193,18 @@ gint32 BuildStVarDecls(
         oSpec.GetIntPtr( 4, ( guint32*& )pStart );
         oSpec.GetIntPtr( 5, ( guint32*& )pStop );
 
-        // build the type once; pass the parse context so a
-        // named type resolves now and a forward reference
-        // is queued for a retry
+        // build the type once; pass the parse
+        // context so a named type resolves now
+        // and a forward reference is queued for a
+        // retry
         ObjPtr pTypeNode;
         gint32 ret = 0;
-        if( iType == stparser::RuleDerived_type_access &&
-            !pInit.IsEmpty() )
+        if( iType ==
+            stparser::RuleDerived_type_access )
         {
-            // the initializer is the variable's, so the
-            // named type can still be shared
+            // the initializer is the variable's,
+            // so the named type can still be
+            // shared
             ObjPtr pTarget;
             ret = type_decl::ResolveInplaceTypeRef(
                 pctx, strTypeName, pTarget,
@@ -2025,7 +2056,8 @@ static bool IsStInitValueResolved( const ObjPtr& pVal )
 }
 
 static gint32 ResolveStInitValue(
-    void* pctx, enumSymKind iKind, const ObjPtr& pVal )
+    void* pctx, enumSymKind iKind,
+    const ObjPtr& pVal )
 {
     if( pVal.IsEmpty() )
         return 0;
@@ -2061,15 +2093,19 @@ static gint32 ResolveStInitValue(
 
 bool CStArrayTypeDeclNode::IsSymbolResolved() const
 {
-    // never report a node that is being resolved, or one that
-    // turned out to be cyclic, as resolved
-    if( m_iState == tsInProgress || m_iState == tsInvalid )
+    // never report a node that is being resolved,
+    // or one that turned out to be cyclic, as
+    // resolved
+    if( m_iState == tsInProgress ||
+        m_iState == tsInvalid )
         return false;
 
-    // m_iDirectType is the element type: an elementary type for
-    // 'ARRAY OF INT', or the marker/direct type of a named or
-    // POU element ('ARRAY OF MyStruct', 'ARRAY OF MyFB').  -1
-    // means the element reference is still unresolved.
+    // m_iDirectType is the element type: an
+    // elementary type for 'ARRAY OF INT', or the
+    // marker/direct type of a named or POU
+    // element ('ARRAY OF MyStruct', 'ARRAY OF
+    // MyFB').  -1 means the element reference is
+    // still unresolved.
     if( m_iDirectType == -1 )
         return false;
 
@@ -2077,7 +2113,8 @@ bool CStArrayTypeDeclNode::IsSymbolResolved() const
     if( !m_pTypeData.IsEmpty() )
     {
         CStSubrangeListNode* psrl = m_pTypeData;
-        if( psrl == nullptr || !psrl->IsSymbolResolved() )
+        if( psrl == nullptr ||
+            !psrl->IsSymbolResolved() )
             return false;
     }
 
@@ -2085,7 +2122,8 @@ bool CStArrayTypeDeclNode::IsSymbolResolved() const
     if( !m_pTypeInit.IsEmpty() )
     {
         CStArrayInitNode* pai = m_pTypeInit;
-        if( pai != nullptr && !pai->IsSymbolResolved() )
+        if( pai != nullptr &&
+            !pai->IsSymbolResolved() )
             return false;
     }
 
@@ -2096,10 +2134,12 @@ bool CStArrayTypeDeclNode::IsSymbolResolved() const
         CStTypeDeclNode* pdt = m_pDirectType;
         if( !pdt )
             return false;
-        if( pdt->GetClsid() == clsid( CStArrayTypeDeclNode ) )
+        if( pdt->GetClsid() ==
+            clsid( CStArrayTypeDeclNode ) )
         {
-            // the element may point back at this node; rely on
-            // its recorded state instead of recursing
+            // the element may point back at this
+            // node; rely on its recorded state
+            // instead of recursing
             if( pdt->GetTypeState() != tsDone )
                 return false;
         }
@@ -2113,9 +2153,10 @@ bool CStArrayTypeDeclNode::IsSymbolResolved() const
 gint32 CStArrayTypeDeclNode::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
-    // the state guard turns a cyclic element type, such as
-    // 'a : ARRAY [1..2] OF a', into a permanent error instead
-    // of an endless recursion
+    // the state guard turns a cyclic element
+    // type, such as 'a : ARRAY [1..2] OF a', into
+    // a permanent error instead of an endless
+    // recursion
     gint32 ret = BeginResolve();
     if( ERROR( ret ) )
         return ret;
@@ -2139,9 +2180,9 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
         gint32 iType = -1;
 
         pSym = this->m_oTypeRef.second;
-        // an elementary element type, including a string, is
-        // already recorded at build time and has no name to
-        // look up
+        // an elementary element type, including a
+        // string, is already recorded at build
+        // time and has no name to look up
         if( !IsElementaryType( m_iDirectType ) &&
             ( pSym.IsEmpty() ||
             this->m_iDirectType == -1 ) )
@@ -2149,8 +2190,8 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
             ObjPtr pDirectType;
             pSym.Clear();
             ret = ResolveTypeToDirectType(
-                pCtx, vecComps, iKind,
-                pScope, pSym, iType, pDirectType );
+                pCtx, vecComps, iKind, pScope,
+                pSym, iType, pDirectType );
 
             if( ERROR( ret ) )
                 break;
@@ -2190,6 +2231,8 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
         else
         {
             // TODO: emit unexpected error
+            ret = -EFAULT;
+            break;
         }
 
         CStTypeDeclNode* pElemType = m_pElemType;
@@ -2749,11 +2792,8 @@ bool CStClassDecl::IsSymbolResolved() const
 gint32 CStClassDecl::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
-    gint32 ret = BeginResolve();
-    if( ERROR( ret ) )
-        return ret;
-    if( ret == 1 )
-        return 0;
+    auto iClsid = clsid( CStClassDecl );
+    BEGIN_CYCLIC_CHECK( iClsid );
 
     std::vector< gint32 > vecErrors;
     auto pCtx = reinterpret_cast
@@ -2912,7 +2952,7 @@ gint32 CStClassDecl::ResolveSymbol(
             }
         }
     }
-    EndResolve( ret );
+    END_CYCLIC_CHECK( iClsid );
     return ret;
 }
 
@@ -2972,16 +3012,15 @@ bool CStFunctionBlockDecl::IsSymbolResolved() const
 gint32 CStFunctionBlockDecl::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
-    gint32 ret = super::ResolveSymbol(
+    auto iClsid = 
+        clsid( CStFunctionBlockDecl );
+
+    BEGIN_CYCLIC_CHECK( iClsid );
+
+    ret = super::ResolveSymbol(
         pctx, iKind );
     if( ERROR( ret ) && ret != -ENOENT )
         return ret;
-
-    ret = BeginResolve();
-    if( ERROR( ret ) )
-        return ret;
-    if( ret == 1 )
-        return 0;
 
     std::vector< gint32 > vecErrors;
     do{
@@ -3042,7 +3081,7 @@ gint32 CStFunctionBlockDecl::ResolveSymbol(
             }
         }
     }
-    EndResolve( ret );
+    END_CYCLIC_CHECK( iClsid );
     return ret;
 }
 
@@ -3133,16 +3172,16 @@ bool CStSubrangeTypeDeclNode::IsSymbolResolved() const
 gint32 CStSubrangeTypeDeclNode::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
-    gint32 ret = BeginResolve();
-    if( ERROR( ret ) )
-        return ret;
-    if( ret == 1 )
-        return 0;
+    auto iClsid = 
+        clsid( CStSubrangeTypeDeclNode );
+    BEGIN_CYCLIC_CHECK( iClsid );
 
     do{
-        // a named (derived) base type must be resolved first;
-        // an elementary base is already recorded at parse time
-        if( m_iDirectType != stparser::RuleSubrange_type_decl )
+        // a named (derived) base type must be
+        // resolved first; an elementary base is
+        // already recorded at parse time
+        if( m_iDirectType !=
+            stparser::RuleSubrange_type_decl )
         {
             ret = ResolveOwnSymbol( pctx, iKind );
             if( ERROR( ret ) )
@@ -3167,7 +3206,8 @@ gint32 CStSubrangeTypeDeclNode::ResolveSymbol(
             CStExprBase* pExpr = m_pTypeInit;
             if( pExpr != nullptr )
             {
-                // the initializer is an expression
+                // the initializer is an
+                // expression
                 ret = pExpr->ResolveSymbol(
                     pctx, symUnknown );
                 if( ERROR( ret ) )
@@ -3175,13 +3215,14 @@ gint32 CStSubrangeTypeDeclNode::ResolveSymbol(
             }
         }
 
-        // the subrange type is a type of its own, not an alias
-        // of its base type
-        m_iDirectType = stparser::RuleSubrange_type_decl;
+        // the subrange type is a type of its own,
+        // not an alias of its base type
+        m_iDirectType =
+            stparser::RuleSubrange_type_decl;
 
     }while( 0 );
 
-    EndResolve( ret );
+    END_CYCLIC_CHECK( iClsid );
     return ret;
 }
 

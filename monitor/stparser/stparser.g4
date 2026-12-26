@@ -52,13 +52,6 @@ options { tokenVocab=stlexer; }
     virtual bool IsStdFuncName() { return false; }
     virtual bool IsStdFbName() { return false; }
 
-    bool m_bPass2 = false;
-
-    inline bool IsPass2() const
-    { return m_bPass2; }
-
-    void SetPass2( bool bPass2 = true )
-    { m_bPass2 = bPass2; }
 }
 
 @parser::context {
@@ -903,10 +896,10 @@ unary_expr returns [ ObjPtr pExpr ]
     }}
     ;
 
-// Only the parenthesized form produces an expression
-// node for now: constant, variable_access, enum_value,
-// namedval_value, func_call and invocation do not
-// return one yet.
+// Only the parenthesized form produces an
+// expression node for now: constant,
+// variable_access, enum_value, namedval_value,
+// func_call and invocation do not return one yet.
 primary_expr returns [ ObjPtr pExpr ]
     : constant
     {  $pExpr = $constant.pNode; }
@@ -917,6 +910,22 @@ primary_expr returns [ ObjPtr pExpr ]
             pParser->GetParseContext(), $ev.pNode,
             $ev.ctx->getText().c_str(),
             $ev.start, $ev.stop );
+        if( $pExpr->GetClsid() == 
+            clsid( CStAmbiguousValueRef ) )
+        {
+            auto pParser =
+                static_cast< CStParser* >( this );
+            auto pCtx = pParser->GetParseContext();
+            auto& ost = pCtx->m_oSymTab;
+
+            // resolving the ambiguous value ref
+            // does not require resolving a symbol
+            ost.AddUnsolved( $pExpr,
+            ([]( ObjPtr& pObj, void* pctx )->gint32
+            {
+                return 0;
+            }));
+        }
     }}
     | namedval_value
      {  /* unreachable alternative */ }
@@ -1600,7 +1609,7 @@ fb_decl returns [ ObjPtr pDecl ]
                             ret = -EFAULT;
                         }
                         return ret;
-                    }));
+                    }), pSym );
                 }
                 ost.PopScope();
             }
@@ -2335,7 +2344,7 @@ func_decl returns [ ObjPtr pDecl ]
                            ret = -EFAULT;
                        }
                        return ret;
-                   }));
+                   }), pSym );
                 }
                 ost.PopScope();
             }
@@ -3517,6 +3526,35 @@ ref_spec returns [ ObjPtr pTypeInfo ]
             propStTypeData, pTypeData );
         $pTypeInfo = oParams.GetCfg();
     }
+    | (tok+=TOK_REF_TO)+ as=array_spec
+    {{
+        // IEC extension to allow a inline array
+        // delaration.
+        CParamList oParams;
+        oParams.CopyParams(
+            ( IConfigDb* )$as.pTypeInfo );
+        CParamList oDtaInfo( $as.pTypeInfo );
+        ObjPtr pTypeData;
+        gint32 ret = oDtaInfo.GetObjPtr(
+            propStTypeData, pTypeData );
+        if( SUCCEEDED( ret ) )
+        {
+            CCfgOpener oCfg(
+                ( IConfigDb*)pTypeData );
+            oCfg.SetIntProp(
+                propStRefRank, $tok.size() );
+        }
+        else
+        {
+            CParamList oCfg;
+            oCfg.SetIntProp(
+                propStRefRank, $tok.size() );
+            pTypeData = oCfg.GetCfg();
+        }
+        oParams.SetObjPtr(
+            propStTypeData, pTypeData );
+        $pTypeInfo = oParams.GetCfg();
+    }}
     ;
 
 ref_type_access:
@@ -3712,8 +3750,7 @@ class_decl returns [ ObjPtr pDecl ]
           {
               auto pSym = pCls->m_pSymbol;
               if( pSym != nullptr )
-                  pSym->SetTokens(
-                      $TOK_CLASS,
+                  pSym->SetTokens( $TOK_CLASS,
                       $TOK_END_CLASS );
 
               if( $mpl.ctx )
@@ -3760,7 +3797,7 @@ class_decl returns [ ObjPtr pDecl ]
                             ret = -EFAULT;
                         }
                         return ret;
-                    }));
+                    }), pSym );
                 }
                 ost.PopScope();
             }
@@ -3905,7 +3942,7 @@ interface_decl returns [ ObjPtr pDecl ]
                            ret = -EFAULT;
                        }
                        return ret;
-                   }));
+                   }), pSym );
                 }
                 ost.PopScope();
             }

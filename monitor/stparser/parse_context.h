@@ -338,6 +338,10 @@ struct CStParseContext
     CStPragmaFilteringTokenStream*
         m_pMainStream = nullptr;
 
+    gint32 m_iPass = 1;
+    guint32 m_dwWarningCount = 0;
+    guint32 m_dwErrorCount = 0;
+
     // Pending type category - set by listener, read by
     // predicates
     EnumTypeCategory m_iPendingCategory =
@@ -481,8 +485,11 @@ struct CStParseContext
     inline gint32 GetErrorCount() const
     { return m_dwErrorCount; }
 
-    guint32 m_dwWarningCount = 0;
-    guint32 m_dwErrorCount = 0;
+    inline gint32 GetPass() const
+    { return m_iPass; }
+
+    inline gint32 IncPass()
+    { return ++m_iPass; }
 };
 
 std::string GetReconstructedText(

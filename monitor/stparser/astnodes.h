@@ -1097,6 +1097,15 @@ struct CStTypeDeclNode : public CStSymbolDeclNode
     virtual CStTypeDeclNode& operator=(
         const CStTypeDeclNode& rhs );
 
+    bool CheckCyclic( EnumClsid iClsid ) const
+    {
+        if( GetClsid() != iClsid )
+            return false;
+        if( m_iRefRank > 0 )
+            return false;
+        return true;
+    }
+
     bool IsSymbolResolved() const override;
     gint32 ResolveSymbol( void* pctx,
         enumSymKind iSymKind ) override;

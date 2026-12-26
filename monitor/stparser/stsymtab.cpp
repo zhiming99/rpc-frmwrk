@@ -282,9 +282,10 @@ SymPtr CStSymbolTable::DeclareScopeOwner(
     if( pSym.IsEmpty() || vecUsings.empty() )
         return pSym;
 
-    // use the current scope, not pSym->m_pDefScope: a
-    // re-entered namespace opens a new transient scope that
-    // differs from the one recorded on the symbol
+    // use the current scope, not
+    // pSym->m_pDefScope: a re-entered namespace
+    // opens a new transient scope that differs
+    // from the one recorded on the symbol
     ScopePtr pScope = GetCurrentScope();
     if( !pScope.IsEmpty() )
         pScope->PushUsingArr( vecUsings );
@@ -296,25 +297,28 @@ gint32 CStSymbolTable::AddUnsolved(
     RESOLVE_FUNC resolve,
     CStSymbol* pSym )
 {
-    // a node is queued at most once: its first closure stays,
-    // and its symbol was already moved to m_queUnresolvedSeq,
-    // so a repeated registration must not push it again
-    if( pSym == nullptr )
-        return -EINVAL;
+    // a node is queued at most once: its first
+    // closure stays, and its symbol was already
+    // moved to m_queUnresolvedSeq, so a repeated
+    // registration must not push it again
 
     auto itrMap = m_mapUnresolved.find( pCtx );
     if( itrMap != m_mapUnresolved.end() )
         return -EEXIST;
 
     m_mapUnresolved.insert( { pCtx, resolve } );
+
+    if( pSym == nullptr )
+        return 0;
+
     auto itr = m_vecSymSeq.begin();
     while( itr != m_vecSymSeq.end() )
     {
         CStSymbol* pCurSym = *itr;
         if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
         {
-            // save the pointer before erasing: the iterator
-            // is invalid afterwards
+            // save the pointer before erasing:
+            // the iterator is invalid afterwards
             m_vecSymSeq.erase( itr );
             m_queUnresolvedSeq.push_back( pCurSym );
             break;
@@ -329,9 +333,10 @@ gint32 CStSymbolTable::ReaddUnsolved(
     RESOLVE_FUNC resolve,
     CStSymbol* pSym )
 {
-    // a node is queued at most once: its first closure stays,
-    // and its symbol was already moved to m_queUnresolvedSeq,
-    // so a repeated registration must not push it again
+    // a node is queued at most once: its first
+    // closure stays, and its symbol was already
+    // moved to m_queUnresolvedSeq, so a repeated
+    // registration must not push it again
     auto itrMap = m_mapUnresolved.find( pCtx );
     if( itrMap == m_mapUnresolved.end() )
         return -ENOENT;
@@ -342,8 +347,8 @@ gint32 CStSymbolTable::ReaddUnsolved(
         CStSymbol* pCurSym = *itr;
         if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
         {
-            // save the pointer before erasing: the iterator
-            // is invalid afterwards
+            // save the pointer before erasing:
+            // the iterator is invalid afterwards
             m_queUnresolvedSeq.erase( itr );
             m_queUnresolvedSeq.push_back( *itr );
             break;
@@ -365,8 +370,8 @@ void CStSymbolTable::AddSolved(
         CStSymbol* pCurSym = *itr;
         if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
         {
-            // save the pointer before erasing: the iterator
-            // is invalid afterwards
+            // save the pointer before erasing:
+            // the iterator is invalid afterwards
             m_queUnresolvedSeq.erase( itr );
             m_vecSymSeq.push_back( pCurSym );
             break;
