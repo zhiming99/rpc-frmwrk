@@ -179,6 +179,7 @@ CStTypeDeclNode& CStTypeDeclNode::operator=(
     // overwriting sym's declnode as the last to
     // avoid releasing rhs unexpectedly.
     m_pSymbol->m_pDeclNode = ObjPtr( this );
+    this->SetParent( rhs.GetParent() );
     return *this;
 }
 

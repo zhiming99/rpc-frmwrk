@@ -580,6 +580,19 @@ multi_elem_item returns [ ObjPtr pItem ]
             pinv->SetTokens( $pl.start, $pl.stop );
         }
         pinv->m_pParamList = $pl.pParamList;
+        ObjVecPtr pvecObjs( $pl.pParamList );
+        auto& vecParams = ( *pvecObjs )();
+        for( auto& elem : vecParams )
+        {
+            CParamList oParams(
+                ( IConfigDb* )elem);
+            ObjPtr pObj;
+            // extract the parameter object
+            oParams.GetObjPtr( 1, pObj );
+            CStAstNodeBase* pNode = pObj;
+            if( !pObj.IsEmpty() && pNode )
+                pNode->SetParent( pinv );
+        }
     }
     ;
 
@@ -647,6 +660,11 @@ subscript_list returns [ ObjPtr pExprList ]
         {
             p->m_vecIndices = ( *pvecObjs )();
             $pExprList = pObj;
+            for( auto& elem : p->m_vecIndices )
+            {
+                CStAstNodeBase* pNode = elem;
+                pNode->SetParent( p );
+            }
         }
     }
     ;
@@ -721,6 +739,10 @@ expression returns [ ObjPtr pExpr]
         p->m_pSubExpr = pObj;
 
         $pExpr = pExpr;
+        CStAstNodeBase* pNode = $xe2.pExpr;
+        pNode->SetParent( pb );
+        pNode = $xe1.pExpr;
+        pNode->SetParent( pb );
     }}
     )*
     ;
@@ -739,6 +761,10 @@ xor_expr returns [ ObjPtr pExpr ]
         pb->m_pRight = $ae2.pExpr;
         pb->m_eOperator = CStBinaryExpr::boXor;
         $pExpr = pObj;
+        CStAstNodeBase* pNode = $ae2.pExpr;
+        pNode->SetParent( pb );
+        pNode = $ae1.pExpr;
+        pNode->SetParent( pb );
     }}
     )*
     ;
@@ -757,6 +783,10 @@ and_expr returns [ ObjPtr pExpr ]
         pb->m_pRight = $ce2.pExpr;
         pb->m_eOperator = CStBinaryExpr::boAnd;
         $pExpr = pObj;
+        CStAstNodeBase* pNode = $ce2.pExpr;
+        pNode->SetParent( pb );
+        pNode = $ce1.pExpr;
+        pNode->SetParent( pb );
     }}
     )*
     ;
@@ -777,6 +807,10 @@ compare_expr returns [ ObjPtr pExpr ]
             CStBinaryExpr::boEqual :
             CStBinaryExpr::boNotEqual;
         $pExpr = pObj;
+        CStAstNodeBase* pNode = $ee2.pExpr;
+        pNode->SetParent( pb );
+        pNode = $ee1.pExpr;
+        pNode->SetParent( pb );
     }}
     )*
     ;
@@ -809,6 +843,10 @@ equ_expr returns [ ObjPtr pExpr ]
             break;
         }
         $pExpr = pObj;
+        CStAstNodeBase* pNode = $ade2.pExpr;
+        pNode->SetParent( pb );
+        pNode = $ade2.pExpr;
+        pNode->SetParent( pb );
     }}
     )*
     ;
@@ -828,6 +866,10 @@ add_expr returns [ ObjPtr pExpr ]
         pb->m_eOperator = ( $op.type == TOK_ADD ) ?
             CStBinaryExpr::boAdd : CStBinaryExpr::boSub;
         $pExpr = pObj;
+        CStAstNodeBase* pNode = $t2.pExpr;
+        pNode->SetParent( pb );
+        pNode = $t2.pExpr;
+        pNode->SetParent( pb );
     }}
     )*
     ;
@@ -851,6 +893,10 @@ term returns [ ObjPtr pExpr ]
         else
             pb->m_eOperator = CStBinaryExpr::boMul;
         $pExpr = pObj;
+        CStAstNodeBase* pNode = $pe2.pExpr;
+        pNode->SetParent( pb );
+        pNode = $pe1.pExpr;
+        pNode->SetParent( pb );
     }}
     )*
     ;
@@ -869,6 +915,10 @@ power_expr returns [ ObjPtr pExpr ]
         pb->m_pRight = $ue2.pExpr;
         pb->m_eOperator = CStBinaryExpr::boPower;
         $pExpr = pObj;
+        CStAstNodeBase* pNode = $ue2.pExpr;
+        pNode->SetParent( pb );
+        pNode = $ue1.pExpr;
+        pNode->SetParent( pb );
     }}
     )*
     ;
@@ -884,7 +934,7 @@ unary_expr returns [ ObjPtr pExpr ]
             ObjPtr pObj;
             pObj.NewObj( clsid( CStUnaryExpr ) );
             CStUnaryExpr* pu = pObj;
-            pu->m_pOperand = $pExpr;
+            pu->m_pOperand = $pe.pExpr;
             if( $op.type == TOK_MINUS )
                 pu->m_eOperator = CStUnaryExpr::uoNeg;
             else if( $op.type == TOK_NOT )
@@ -892,6 +942,8 @@ unary_expr returns [ ObjPtr pExpr ]
             else
                 pu->m_eOperator = CStUnaryExpr::uoCaret;
             $pExpr = pObj;
+            CStAstNodeBase* pNode = $pe.pExpr;
+            pNode->SetParent( pu );
         }
     }}
     ;
@@ -923,6 +975,9 @@ primary_expr returns [ ObjPtr pExpr ]
             ost.AddUnsolved( $pExpr,
             ([]( ObjPtr& pObj, void* pctx )->gint32
             {
+                CStPrimaryExprNode* pExpr = pObj;
+                if( !pExpr )
+                    return -EINVAL;
                 return 0;
             }));
         }
@@ -1707,7 +1762,8 @@ using_directive returns [rpcf::ObjPtr pNode]
                   CStParseContext* pCtx =
                     pParser->GetParseContext();
                   pCtx->LogError( pCurCtx->start, 
-                      "Duplicate path in USING directive '%s'.",
+                      "Duplicate path in USING "
+                      "directive '%s'.",
                       strPath.c_str());
               }
           }
@@ -2919,12 +2975,19 @@ namedval_type_decl returns [ ObjPtr pTypeDecl ]
             // the value list is still needed to declare the
             // individual named-value symbols
             ObjPtr pTypeData;
+            ObjPtr pTypeInit;
             {
                 CParamList initInfo(
                     ( IConfigDb* )$si.pTypeInfo );
                 initInfo.GetObjPtr(
                     propStTypeData, pTypeData );
+                initInfo.GetObjPtr(
+                    propStTypeInit, pTypeInit );
             }
+
+            CStAstNodeBase* pAst = pTypeInit;
+            if( pAst )
+                pAst->SetParent( pntd );
 
             SymPtr pSym;
             ret = ost.Declare( $ntn.ctx->getText(),
@@ -2986,6 +3049,10 @@ namedval_type_decl returns [ ObjPtr pTypeDecl ]
                 if( pStart && pStop )
                     pValSym->SetTokens( pStart, pStop );
                 pValSym->m_pDeclNode = pNode;
+
+                CStAstNodeBase* pAst = pInitExpr;
+                if( pAst )
+                    pAst->SetParent( pntd );
             }
 
         }while( 0 );
@@ -3257,10 +3324,42 @@ array_elem_init_value returns [ ObjPtr pElemInit ]
     {  $pElemInit = $ai.pTypeInit; }
     ;
 
-/* unused rule */
-struct_type_decl
-    : struct_type_name TOK_COLON struct_decl
-    ;
+struct_type_decl returns [ ObjPtr pTypeInfo ]
+    : stn=struct_type_name TOK_COLON sd=struct_decl
+    {
+        gint32 ret = 0;
+        do{
+            auto pParser =
+                static_cast< CStParser* >( this );
+            auto pCtx = pParser->GetParseContext();
+            auto& ost = pCtx->m_oSymTab;
+
+            ObjPtr pNode;
+            ret = stc::type_decl::BuildStStructTypeNode(
+                $sd.pTypeInfo, pNode, pCtx );
+            if( ERROR( ret ) )
+            {
+                pCtx->LogError( $sd.start,
+                    "Unknown type:'%s'(%d).",
+                    $sd.ctx->getText().c_str(), ret );
+                break;
+            }
+
+            CStTypeDeclNode* ptd = pNode;
+
+            SymPtr pSym;
+            ret = ost.Declare( $stn.text,
+                symDataType, pNode, pSym,
+                ptd->m_oTypeRef.first,
+                ( CStVarDeclNode::enumVarCategory )0 );
+            if( ERROR( ret ) )
+                break;
+            pSym->SetTokens( $stn.start, $sd.stop );
+            ptd->m_pSymbol = pSym;
+            $pTypeInfo = pNode;
+
+        }while( 0 );
+    };
 
 struct_type_decl_init returns [ ObjPtr pTypeDecl ]
     : stn=struct_type_name TOK_COLON sd=struct_spec
@@ -4865,7 +4964,7 @@ param_assign returns [ ObjPtr pItem ]
     {{
         // param[ 0 ] is lhs variable name
         // param[ 1 ] is rhs expression
-        // param[ 2 ] is the input/output assignment.
+        // param[ 2 ] is the assignment operator.
         // it could be instance of CStExpressionNode or
         // CStSymbolicVariableRef 
         // param[ 3 ] is valid when it is an output
@@ -5343,17 +5442,22 @@ var_member_init returns [ ObjPtr pTypeInfo ]
     {{ $pTypeInfo = $s1.pTypeInfo; }}
     | s2=string_spec
     {{ $pTypeInfo = $s2.pTypeInfo; }}
-    | avd=array_var_decl
+    // BUGBUG: IEC spec declared variable_list
+    // twice with array_var_decl
+    // | avd=array_var_decl
+    | avd=array_spec
     {{
-        // TODO: array_var_decl repeats an identifier list
-        // before the spec; the type info is not wired yet
+        // TODO: array_var_decl repeats an
+        // identifier list before the spec; the
+        // type info is not wired yet
     }}
-    | svd=struct_var_decl
+    //| svd=struct_var_decl
+    | svd=struct_type_access
     {{
-        // TODO: struct_var_decl names a struct type; not
-        // wired yet
+        // TODO: struct_var_decl names a struct
+        // type; not wired yet
     }}
-    | sd=struct_decl
+    | sd=struct_type_decl
     {{ $pTypeInfo = $sd.pTypeInfo; }}
     ;
 

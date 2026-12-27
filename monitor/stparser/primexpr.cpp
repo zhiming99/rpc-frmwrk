@@ -52,8 +52,10 @@ static gint32 FindStValueIndex(
     return -1;
 }
 
-static ObjPtr MakeStAmbiguousValueRef( const char* szRefText,
-    antlr4::Token* pStart, antlr4::Token* pStop )
+static ObjPtr MakeStAmbiguousValueRef(
+    const char* szRefText,
+    antlr4::Token* pStart,
+    antlr4::Token* pStop )
 {
     ObjPtr pObj;
     pObj.NewObj( clsid( CStAmbiguousValueRef ) );
@@ -90,7 +92,8 @@ ObjPtr BuildStValueRefNode(
     ObjPtr pDirectType;
     if( !pref->m_strQualified.empty() )
     {
-        // 'Type#name': the qualifier must name a data type
+        // 'Type#name': the qualifier must name a
+        // data type
         std::vector< stdstr > vecComps =
             ost.BreakdownQualified(
                 pref->m_strQualified );
@@ -104,8 +107,8 @@ ObjPtr BuildStValueRefNode(
     }
     else
     {
-        // bare name: could be an enum value, a named value or
-        // a variable
+        // bare name: could be an enum value, a
+        // named value or a variable
         gint32 iOffset = -1;
         ret = ResolveSymbolicRef( pCtx,
             pref->m_strValue, pSym, iOffset );
@@ -121,8 +124,8 @@ ObjPtr BuildStValueRefNode(
             iType = stparser::RuleNamedval_type_decl;
         else
         {
-            // TODO: a variable or another kind of symbol
-
+            // TODO: a variable or another kind of
+            // symbol
             return MakeStAmbiguousValueRef(
                 szRefText, pStart, pStop );
         }
