@@ -230,15 +230,7 @@ void CStTypeDeclNode::EndResolve( gint32 ret )
 gint32 CStTypeDeclNode::ResolveSymbol(
     void* pctx, enumSymKind iSymType ) 
 {
-    gint32 ret = BeginResolve();
-    if( ERROR( ret ) )
-        return ret;
-    if( ret == 1 )
-        return 0;
-
-    ret = ResolveOwnSymbol( pctx, iSymType );
-    EndResolve( ret );
-    return ret;
+    return ResolveOwnSymbol( pctx, iSymType );
 }
 
 gint32 CStTypeDeclNode::ResolveOwnSymbol(
@@ -327,11 +319,8 @@ gint32 CStSimpleTypeDeclNode::ResolveSymbol(
     // guard the whole body: the base part resolves the type
     // reference, the part below resolves the initializer, and
     // both belong to this node's resolution
-    gint32 ret = BeginResolve();
-    if( ERROR( ret ) )
-        return ret;
-    if( ret == 1 )
-        return 0;
+    auto iClsid = clsid( CStSimpleTypeDeclNode );
+    BEGIN_CYCLIC_CHECK( iClsid );
 
     ret = ResolveOwnSymbol( pctx, iSymType );
     if( SUCCEEDED( ret ) )
@@ -360,7 +349,7 @@ gint32 CStSimpleTypeDeclNode::ResolveSymbol(
         }
     }while( 0 );
 
-    EndResolve( ret );
+    END_CYCLIC_CHECK( iClsid );
     return ret;
 }
 
@@ -392,9 +381,10 @@ gint32 BuildStSimpleTypeNode( const ObjPtr& pTypeInfo,
     // a string type carries its length, so it is a string
     // type node of its own, as string_type_decl would build
     if( IsStringType( iType ) )
-        return BuildStStringTypeNode( pTypeInfo, pTypeNode );
+        return BuildStStringTypeNode(
+            pTypeInfo, pTypeNode );
 
-    if( iType == stparser::RuleDerived_type_access &&
+    if( IsDerivedType( iType ) &&
         pTypeInit.IsEmpty() )
     {
         ret = pTypeNode.NewObj(
@@ -573,7 +563,8 @@ gint32 BuildStArrayTypeNode( const ObjPtr& pTypeInfo,
         // and RuleDerived_type_access for a bare name of an
         // existing array type, which resolves to that type
         // later
-        if( IsDerivedType( iType ) )
+        if( IsDerivedType( iType ) &&
+            pTypeInit.IsEmpty() )
         {
             ret = pTypeNode.NewObj(
                 clsid( CStAmbiguousTypeDeclNode ) );
@@ -728,7 +719,7 @@ gint32 BuildStRefTypeNode( const ObjPtr& pTypeInfo,
     if( ERROR( ret ) )
         return -EINVAL;
 
-    if( iType == stparser::RuleDerived_type_access &&
+    if( IsDerivedType( iType ) &&
         pTypeInit.IsEmpty() )
     {
         ret = pTypeNode.NewObj(
@@ -805,7 +796,8 @@ gint32 BuildStStructTypeNode( const ObjPtr& pTypeInfo,
     if( ERROR( ret ) )
         return -EINVAL;
 
-    if( IsDerivedType( iType ) )
+    if( IsDerivedType( iType ) &&
+        pTypeInit.IsEmpty() )
     {
         // the name of an existing struct type: the node
         // resolves to that type later
@@ -1063,12 +1055,12 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
             break;
         }
 
-        // a subrange spec carries its
-        // CStSubrangeNode in the type data; an
-        // elementary name alone has no other
-        // marker
+        // a subrange spec carries its CStSubrangeNode
+        // in the type data; an elementary name alone
+        // has no other marker
         if( !pTypeData.IsEmpty() &&
-            pTypeData->GetClsid() == clsid( CStSubrangeNode ) )
+            pTypeData->GetClsid() ==
+                clsid( CStSubrangeNode ) )
         {
             ret = BuildStSubrangeTypeNode(
                 pTypeInfo, pTypeNode );
@@ -1084,8 +1076,8 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
                 clsid( CStAmbiguousTypeDeclNode ) )
         {
             // a forward reference: retry once the
-            // remaining declarations are in the
-            // symbol table
+            // remaining declarations are in the symbol
+            // table
             auto pCtx = reinterpret_cast
                 < CStParseContext* >( pctx );
             pCtx->m_oSymTab.AddUnsolved(
@@ -1111,9 +1103,10 @@ namespace var_decl
 /**
  * @brief Append one descriptor to a descriptor list
  *
- * The list is an ObjVecPtr of var_decl descriptors.  When
- * pList is empty, a new vector is created.  Used by the
- * declaration blocks to collect their per-line results.
+ * The list is an ObjVecPtr of var_decl descriptors.
+ * When pList is empty, a new vector is created.  Used
+ * by the declaration blocks to collect their per-line
+ * results.
  */
 void AppendStDecl( ObjPtr& pList, const ObjPtr& pDecl )
 {
@@ -2158,12 +2151,8 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
     // type, such as 'a : ARRAY [1..2] OF a', into
     // a permanent error instead of an endless
     // recursion
-    gint32 ret = BeginResolve();
-    if( ERROR( ret ) )
-        return ret;
-    if( ret == 1 )
-        return 0;
-
+    auto iClsid = clsid( CStArrayTypeDeclNode );
+    BEGIN_CYCLIC_CHECK( iClsid );
     // resolve the element type: m_oTypeRef.first
     // names either an elementary type or another
     // named type
@@ -2276,7 +2265,7 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
 
     }while( 0 );
 
-    EndResolve( ret );
+    END_CYCLIC_CHECK( iClsid );
     return ret;
 }
 
@@ -2286,11 +2275,8 @@ gint32 CStStructTypeDeclNode::ResolveSymbol(
     // the state guard also catches a struct that contains
     // itself by value, e.g. 's : STRUCT x : s; END_STRUCT',
     // and a mutual struct cycle
-    gint32 ret = BeginResolve();
-    if( ERROR( ret ) )
-        return ret;
-    if( ret == 1 )
-        return 0;
+    auto iClsid = clsid( CStStructTypeDeclNode );
+    BEGIN_CYCLIC_CHECK( iClsid );
 
     do{
         for( auto& member : m_vecMembers )
@@ -2330,7 +2316,7 @@ gint32 CStStructTypeDeclNode::ResolveSymbol(
         }
     }while( 0 );
 
-    EndResolve( ret );
+    END_CYCLIC_CHECK( iClsid );
     return ret;
 }
 
@@ -3400,12 +3386,15 @@ bool CStSymbolicVariableRef::IsSymbolResolved() const
 
     // the declaration itself must be resolved
     CStSymbolDeclNode* pDecl = m_pDeclNode;
-    if( pDecl != nullptr && !pDecl->IsSymbolResolved() )
+    if( pDecl != nullptr &&
+        !pDecl->IsSymbolResolved() )
         return false;
-    // TODO: CStVarDeclNode does not expose IsSymbolResolved()
-    // yet; check its type and initializer here once it does.
+    // TODO: CStVarDeclNode does not expose
+    // IsSymbolResolved() yet; check its type and
+    // initializer here once it does.
 
-    // every element of the access chain must be resolved too
+    // every element of the access chain must be
+    // resolved too
     for( const auto& pElem : m_vecMultiElemChain )
     {
         if( pElem.IsEmpty() )
@@ -3418,14 +3407,15 @@ bool CStSymbolicVariableRef::IsSymbolResolved() const
             if( pMember != nullptr &&
                 !pMember->IsSymbolResolved() )
                 return false;
-            // TODO: the member's resulting type is not
-            // determined yet; validate the next chain element
-            // against it once type resolution is available.
+            // TODO: the member's resulting type
+            // is not determined yet; validate the
+            // next chain element against it once
+            // type resolution is available.
             continue;
         }
 
-        // a subscript group is a CStlObjVector holding the
-        // index expressions
+        // a subscript group is a CStlObjVector
+        // holding the index expressions
         CStSubscriptList* paae = pElem;
         if( paae != nullptr )
         {
@@ -3438,13 +3428,14 @@ bool CStSymbolicVariableRef::IsSymbolResolved() const
                     !pExpr->IsSymbolResolved() )
                     return false;
             }
-            // TODO: the indexed element's type is not
-            // determined yet.
+            // TODO: the indexed element's type is
+            // not determined yet.
             continue;
         }
 
-        // TODO: unknown multi-element item; keep it
-        // unresolved until its type can be determined
+        // TODO: unknown multi-element item; keep
+        // it unresolved until its type can be
+        // determined
         return false;
     }
 

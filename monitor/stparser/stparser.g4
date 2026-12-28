@@ -959,9 +959,7 @@ primary_expr returns [ ObjPtr pExpr ]
     {{
         auto pParser = static_cast< CStParser* >( this );
         $pExpr = stc::primary_expr::BuildStValueRefNode(
-            pParser->GetParseContext(), $ev.pNode,
-            $ev.ctx->getText().c_str(),
-            $ev.start, $ev.stop );
+            pParser->GetParseContext(), $ev.pNode );
         if( $pExpr->GetClsid() == 
             clsid( CStAmbiguousValueRef ) )
         {
@@ -970,12 +968,21 @@ primary_expr returns [ ObjPtr pExpr ]
             auto pCtx = pParser->GetParseContext();
             auto& ost = pCtx->m_oSymTab;
 
-            // resolving the ambiguous value ref
-            // does not require resolving a symbol
+            // resolving the ambiguous value ref does
+            // not require a symbol associated.  so no
+            // third param pSym to AddUnsolved, we
+            // simply want to convert the
+            // CStAmbiguousValueRef to
+            // CStNamedvalValueRef/CStEnumValueRef.
+            CParamList oParams;
+            oParams.Push( $pExpr );
+            ScopePtr pCurScope = ost.GetCurrentScope();
+            oParams.Push( pCurScope );
+
             ost.AddUnsolved( $pExpr,
             ([]( ObjPtr& pObj, void* pctx )->gint32
             {
-                CStPrimaryExprNode* pExpr = pObj;
+                CStAmbiguousValueRef* pExpr = pObj;
                 if( !pExpr )
                     return -EINVAL;
                 return 0;

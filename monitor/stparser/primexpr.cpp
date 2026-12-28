@@ -52,11 +52,25 @@ static gint32 FindStValueIndex(
     return -1;
 }
 
-static ObjPtr MakeStAmbiguousValueRef(
-    const char* szRefText,
-    antlr4::Token* pStart,
-    antlr4::Token* pStop )
+static ObjPtr MakeStAmbiguousValueRef( ObjPtr& pRef )
 {
+    CStEnumValueRef* pref = pRef;
+    stdstr strRefText;
+    if( pref->m_strQualified.size() )
+    {
+        strRefText =
+            pref->m_strQualified + "#" +
+            pref->m_strValue;
+    }
+    else
+    {
+        strRefText = pref->m_strValue;
+    }
+    auto szRefText = strRefText.c_str();
+    antlr4::Token* pStart = pref->m_pStart;
+    antlr4::Token* pStop = pref->m_pStop; 
+
+
     ObjPtr pObj;
     pObj.NewObj( clsid( CStAmbiguousValueRef ) );
     CParamList oParams;
@@ -68,14 +82,12 @@ static ObjPtr MakeStAmbiguousValueRef(
     CStAmbiguousValueRef* pavr = pObj;
     pavr->m_pRefInfo = oParams.GetCfg();
     pavr->SetTokens( pStart, pStop );
+    pavr->m_pOrigRef = pRef;
     return pObj;
 }
 
 ObjPtr BuildStValueRefNode(
-    CStParseContext* pCtx, ObjPtr pRef,
-    const char* szRefText,
-    antlr4::Token* pStart,
-    antlr4::Token* pStop )
+    CStParseContext* pCtx, ObjPtr pRef )
 {
     if( pCtx == nullptr || pRef.IsEmpty() )
         return ObjPtr();
@@ -90,6 +102,20 @@ ObjPtr BuildStValueRefNode(
     gint32 ret = 0;
 
     ObjPtr pDirectType;
+
+    stdstr strRefText;
+    if( pref->m_strQualified.size() )
+    {
+        strRefText =
+            pref->m_strQualified + "#" +
+            pref->m_strValue;
+    }
+    else
+    {
+        strRefText = pref->m_strValue;
+    }
+    auto szRefText = strRefText.c_str();
+
     if( !pref->m_strQualified.empty() )
     {
         // 'Type#name': the qualifier must name a
@@ -102,8 +128,7 @@ ObjPtr BuildStValueRefNode(
             pCtx, vecComps, symDataType, pScope,
             pSym, iType, pDirectType );
         if( ERROR( ret ) || pSym.IsEmpty() )
-            return MakeStAmbiguousValueRef(
-                szRefText, pStart, pStop );
+            return MakeStAmbiguousValueRef( pRef );
     }
     else
     {
@@ -114,8 +139,7 @@ ObjPtr BuildStValueRefNode(
             pref->m_strValue, pSym, iOffset );
         if( ERROR( ret ) || pSym.IsEmpty() ||
             pSym->m_pDeclNode.IsEmpty() )
-            return MakeStAmbiguousValueRef(
-                szRefText, pStart, pStop );
+            return MakeStAmbiguousValueRef( pRef );
 
         gint32 iClsid = pSym->m_pDeclNode->GetClsid();
         if( iClsid == clsid( CStEnumTypeDeclNode ) )
@@ -126,8 +150,7 @@ ObjPtr BuildStValueRefNode(
         {
             // TODO: a variable or another kind of
             // symbol
-            return MakeStAmbiguousValueRef(
-                szRefText, pStart, pStop );
+            return MakeStAmbiguousValueRef( pRef );
         }
     }
 
@@ -135,21 +158,20 @@ ObjPtr BuildStValueRefNode(
     {
         CStEnumTypeDeclNode* petd = pSym->m_pDeclNode;
         if( petd == nullptr )
-            return MakeStAmbiguousValueRef(
-                szRefText, pStart, pStop );
+            return MakeStAmbiguousValueRef( pRef );
 
         gint32 i = FindStValueIndex(
             petd->m_vecValNames, pref->m_strValue );
         if( i < 0 )
         {
-            pCtx->LogError( pStart,
+            pCtx->LogError( pref->m_pStart,
                 "Error undeclared enum value '%s'.",
                 szRefText != nullptr ? szRefText : "" );
             return ObjPtr();
         }
         pref->m_pDeclNode = pSym->m_pDeclNode;
         pref->m_iIndex = i;
-        pref->SetTokens( pStart, pStop );
+        pref->SetTokens( pref->m_pStart, pref->m_pStop );
         return pRef;
     }
 
@@ -157,14 +179,13 @@ ObjPtr BuildStValueRefNode(
     {
         CStNamedvalTypeDeclNode* pntd = pSym->m_pDeclNode;
         if( pntd == nullptr )
-            return MakeStAmbiguousValueRef(
-                szRefText, pStart, pStop );
+            return MakeStAmbiguousValueRef( pRef );
 
         gint32 i = FindStValueIndex(
             pntd->m_vecValNames, pref->m_strValue );
         if( i < 0 )
         {
-            pCtx->LogError( pStart,
+            pCtx->LogError( pref->m_pStart,
                 "Error undeclared namedval '%s'.",
                 szRefText != nullptr ? szRefText : "" );
             return ObjPtr();
@@ -177,11 +198,12 @@ ObjPtr BuildStValueRefNode(
         pnref->m_strQualified = pref->m_strQualified;
         pnref->m_pDeclNode = pSym->m_pDeclNode;
         pnref->m_iIndex = i;
-        pnref->SetTokens( pStart, pStop );
+        pnref->SetTokens( pref->m_pStart, pref->m_pStop );
         return pObj;
     }
 
-    pCtx->LogError( pStart, "Error unknown type for '%s'.",
+    pCtx->LogError( pref->m_pStart,
+        "Error unknown type for '%s'.",
         szRefText != nullptr ? szRefText : "" );
     return ObjPtr();
 }
@@ -260,8 +282,10 @@ static gint32 ResolveStInvocation(
     return ret;
 }
 
-gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
-    CStSymbolicVariableRef* pRef, enumSymKind iKind )
+gint32 ResolveStSymbolicVariableRef(
+    CStParseContext* pCtx,
+    CStSymbolicVariableRef* pRef,
+    enumSymKind iKind )
 {
     if( pCtx == nullptr || pRef == nullptr )
         return -EINVAL;
@@ -317,34 +341,39 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
         ret = ResolveSymbolicRef( pCtx,
             vecNames, pSym, iOffset, pScope, iKind );
 
-        // The components the scope lookup could not bind. A
-        // bound prefix with leftover components is a member
-        // path, not a forward reference: 'obj.member' is parsed
-        // as the qualified name 'obj' plus the name 'member',
-        // and 'member' lives in obj's type, not in a scope.
-        // Turn the leftover components into member accesses,
-        // prepend them to the parsed chain, and reduce the
-        // name to the bound prefix so a later resolution does
-        // not produce them again.
+        // The components the scope lookup could
+        // not bind. A bound prefix with leftover
+        // components is a member path, not a
+        // forward reference: 'obj.member' is
+        // parsed as the qualified name 'obj' plus
+        // the name 'member', and 'member' lives
+        // in obj's type, not in a scope.  Turn
+        // the leftover components into member
+        // accesses, prepend them to the parsed
+        // chain, and reduce the name to the bound
+        // prefix so a later resolution does not
+        // produce them again.
         if( ERROR( ret ) )
         {
             if( ret != -ENOENT || pSym.IsEmpty() )
             {
-                // fatal error: permanent, or nothing bound
+                // fatal error: permanent, or
+                // nothing bound
                 break;
             }
             if( pSym->m_eKind == symNamespace )
             {
-                // a namespace member may still be declared
-                // after this reference
+                // a namespace member may still be
+                // declared after this reference
                 ret = -ENOENT;
                 break;
             }
             if( iOffset < 0 ||
                 ( size_t )iOffset >= vecNames.size() )
             {
-                // partial match without a position: the
-                // lookup and this caller disagree
+                // partial match without a
+                // position: the lookup and this
+                // caller disagree
                 ret = -EINVAL;
                 break;
             }
@@ -368,8 +397,9 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
             if( ERROR( ret ) )
                 break;
 
-            // keep the parent links the chain had: each
-            // element's parent is the one before it
+            // keep the parent links the chain
+            // had: each element's parent is the
+            // one before it
             auto& vecChain = pRef->m_vecMultiElemChain;
             CStAstNodeBase* pPrev = pRef;
             for( auto& pElem : vecCut )
@@ -454,9 +484,10 @@ gint32 ResolveStSymbolicVariableRef( CStParseContext* pCtx,
             pCurType = pSym->m_pDeclNode;
         }
 
-        // resolve the type along the multi-element chain;
-        // the components cut off the name above are already
-        // its leading elements
+        // resolve the type along the
+        // multi-element chain; the components cut
+        // off the name above are already its
+        // leading elements
         size_t iElem = 0;
         while( iElem < vecChain.size() )
         {

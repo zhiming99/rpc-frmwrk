@@ -757,6 +757,7 @@ struct CStAmbiguousValueRef: public CStPrimaryExprNode
     // the node built once the name is visible*/
     ObjPtr m_pResolved;
     CfgPtr m_pRefInfo;
+    ObjPtr m_pOrigRef;
 
     CStAmbiguousValueRef() : super()
     { SetClassId( clsid( CStAmbiguousValueRef) ); }
@@ -775,33 +776,39 @@ struct CStAmbiguousValueRef: public CStPrimaryExprNode
     std::string GetNodeInfo() const override;
 };
 
-// Helpers for the primary_expr rule. They live in their own
-// namespace so the grammar actions stay small.
+// Helpers for the primary_expr rule. They live in
+// their own namespace so the grammar actions stay
+// small.
 namespace primary_expr
 {
 
 /**
- * @brief Build the node for an enum/named-value reference
+ * @brief Build the node for an enum/named-value
+ * reference
  *
- * Resolves the type named by 'Type#name', or the symbol bound
- * to the unqualified 'name', and fills in m_pDeclNode/m_iIndex
- * of the returned CStEnumValueRef or CStNamedvalValueRef.
- * Returns a CStAmbiguousValueRef when the type is not visible
- * yet, or an empty ObjPtr after logging an error.
+ * Resolves the type named by 'Type#name', or the
+ * symbol bound to the unqualified 'name', and
+ * fills in m_pDeclNode/m_iIndex of the returned
+ * CStEnumValueRef or CStNamedvalValueRef.
+ * Returns a CStAmbiguousValueRef when the type is
+ * not visible yet, or an empty ObjPtr after
+ * logging an error.
  *
- * @param pCtx      the parse context carrying the symbol table
- * @param pRef      the CStEnumValueRef produced by enum_value
- * @param szRefText the literal source text, for diagnostics
+ * @param pCtx      the parse context carrying the
+ *                  symbol table
+
+ * @param pRef      the CStEnumValueRef produced
+ *                  by enum_value
  */
-ObjPtr BuildStValueRefNode( CStParseContext* pCtx, ObjPtr pRef,
-    const char* szRefText,
-    antlr4::Token* pStart, antlr4::Token* pStop );
+ObjPtr BuildStValueRefNode(
+    CStParseContext* pCtx, ObjPtr pRef );
 
 }
 
 struct CStSymbolicVariableRef: public CStPrimaryExprNode
 {
-    // this class contains info from variable_access
+    // this class contains info from
+    // variable_access
     typedef CStPrimaryExprNode super;
 
     ObjPtr m_pDeclNode;
