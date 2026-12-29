@@ -208,8 +208,8 @@ ObjPtr BuildStValueRefNode(
     return ObjPtr();
 }
 
-// Resolve one '.member' step against pCurType and return the
-// member's type node in pMemberType.
+// Resolve one '.member' step against pCurType and
+// return the member's type node in pMemberType.
 static gint32 ResolveStMemberStep(
     CStParseContext* pCtx,
     CStTypeDeclNode* pCurType,

@@ -51,6 +51,7 @@ if( CheckCyclic( _iClsid ) ) \
 namespace stc
 {
 
+
 bool IsDerivedType( gint32 iType );
 bool IsArrayType( gint32 iType );
 bool IsStringType( gint32 iType );
@@ -147,6 +148,9 @@ gint32 CStDataTypeDeclNode::ResolveUsingNs(
         pScope->PopUsingArr();
     return ret;
 }
+
+void CStAstNodeBase::SetHandle()
+{ m_hObj = NewHandle(); }
 
 // ========================================================================
 // CStTypeDeclNode Implementation

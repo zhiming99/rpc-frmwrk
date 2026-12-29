@@ -408,7 +408,7 @@ struct CStInvocationExpr : public CStExprBase
     typedef CStExprBase super;
 
 
-    // struct declare node
+    // method/function declare node
     ObjPtr m_pDeclNode;
     gint32 m_iRefRank = 0;
     ObjPtr m_pParamList;
@@ -811,6 +811,7 @@ struct CStSymbolicVariableRef: public CStPrimaryExprNode
     // variable_access
     typedef CStPrimaryExprNode super;
 
+    // the variable declare node
     ObjPtr m_pDeclNode;
     stdstr m_strQualified;
     stdstr m_strVarName;

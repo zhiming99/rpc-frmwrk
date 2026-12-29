@@ -342,6 +342,8 @@ struct CStParseContext
     guint32 m_dwWarningCount = 0;
     guint32 m_dwErrorCount = 0;
 
+    std::unordered_map< rpcf::HANDLE, ObjPtr > m_mapObjs;
+
     // Pending type category - set by listener, read by
     // predicates
     EnumTypeCategory m_iPendingCategory =
@@ -490,6 +492,15 @@ struct CStParseContext
 
     inline gint32 IncPass()
     { return ++m_iPass; }
+
+    gint32 RegisterObject( HANDLE hKey, ObjPtr pObj )
+    {
+        if( hKey == 0 )
+            return -EINVAL;
+        m_mapObjs[ hKey ] = pObj;
+        return 0;
+    }
+    ObjPtr GetObject( rpcf::HANDLE hObj );
 };
 
 std::string GetReconstructedText(
@@ -698,6 +709,12 @@ gint32 ResolveTypeDecl(
     ObjPtr& pObj,
     void* pctx );
 
+inline CStParseContext* GetParseContext();
+rpcf::HANDLE NewHandle();
+ObjPtr GetStObj( rpcf::HANDLE hObj );
+gint32 RegStObj( HANDLE hKey, ObjPtr pObj );
+
 }
+
 
 #endif // ST_PARSE_CONTEXT_H

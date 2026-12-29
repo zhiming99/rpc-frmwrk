@@ -36,6 +36,8 @@
 #include "parse_context.h"
 #include "pragma_expr/pragma_exprLexer.h"
 
+using namespace rpcf;
+extern stc::CStParseContext* g_pParseCtx;
 namespace stc
 {
 
@@ -2132,12 +2134,6 @@ gint32 ReplaceAmbiguousNode(
             iClsid = 
                 clsid( CStNamedvalTypeDeclNode );
         }
-        else if( iDirectType ==
-            stparser::TOK_REF_TO ) 
-        {
-            iClsid = 
-                clsid( CStRefTypeDeclNode );
-        }
         else
         {
             ret = -EINVAL;
@@ -2266,6 +2262,43 @@ gint32 ResolveTypeDecl(
 
     }while( 0 );
     return ret;
+}
+
+CStParseContext* GetParseContext()
+{ return g_pParseCtx; }
+
+ObjPtr CStParseContext::GetObject( HANDLE hObj )
+{
+    auto pCtx = GetParseContext();
+    if( pCtx == nullptr )
+        return ObjPtr();
+
+    auto& objMap = pCtx->m_mapObjs;
+    auto itr = objMap.find( hObj );
+    if( itr == objMap.end() )
+        return ObjPtr();
+    return itr->second;
+}
+
+HANDLE g_hStart = 0xFB3D7A27;
+HANDLE NewHandle()
+{ return ++g_hStart; }
+
+ObjPtr GetStObj( HANDLE hObj )
+{
+    auto pCtx = GetParseContext();
+    if( pCtx )
+        return pCtx->GetObject( hObj );
+    return ObjPtr();
+}
+
+gint32 RegStObj(
+    HANDLE hKey, ObjPtr pObj )
+{
+    auto pCtx = GetParseContext();
+    if( pCtx )
+        return pCtx->RegisterObject( hKey, pObj );
+    return -EFAULT;
 }
 
 }

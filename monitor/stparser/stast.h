@@ -35,6 +35,7 @@ struct CStAstNodeBase :
     CStAstNodeBase():super()
     {} 
     CStAstNodeBase* m_pParent = nullptr;
+    rpcf::HANDLE m_hObj = 0;
 
     // the file index in the include file stack.
     // -1 means the file to parse.
@@ -58,6 +59,11 @@ struct CStAstNodeBase :
 
     virtual std::string GetNodeInfo() const 
     { return ""; }
+
+    rpcf::HANDLE GetHandle() const
+    { return m_hObj; }
+
+    void SetHandle();
 };
 
 

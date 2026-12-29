@@ -948,10 +948,10 @@ unary_expr returns [ ObjPtr pExpr ]
     }}
     ;
 
-// Only the parenthesized form produces an
-// expression node for now: constant,
-// variable_access, enum_value, namedval_value,
-// func_call and invocation do not return one yet.
+// Only the parenthesized form produces an expression
+// node for now: constant, variable_access, enum_value,
+// namedval_value, func_call and invocation do not
+// return one yet.
 primary_expr returns [ ObjPtr pExpr ]
     : constant
     {  $pExpr = $constant.pNode; }
@@ -982,10 +982,42 @@ primary_expr returns [ ObjPtr pExpr ]
             ost.AddUnsolved( $pExpr,
             ([]( ObjPtr& pObj, void* pctx )->gint32
             {
-                CStAmbiguousValueRef* pExpr = pObj;
-                if( !pExpr )
-                    return -EINVAL;
-                return 0;
+                gint32 ret = 0;
+                do{
+                    auto pCtx = reinterpet_cast
+                        < CStParseContext* >( pctx );
+                    auto ost = pCtx->m_oSymTab;
+                    CParamList oParams(
+                        ( IConfigDb* )pObj );
+                    CStAmbiguousValueRef* pExpr = nullptr;
+                    oParams.GetPointer( 0, pExpr );
+                    CStScope* pScope;
+                    oParams.GetPointer( 1, pScope );
+                    if( !pExpr || !pScope )
+                    {
+                        ret = -EINVAL;
+                        break;
+                    }
+                    ost.PushScope( ScopePtr( pScope ) );
+                    auto pObj = primary_expr::BuildStValueRefNode( 
+                        pCtx, ObjPtr( pExpr ) );
+                    ost.PopScope();
+                    if( pObj.IsEmpty() )
+                    {
+                        ret = -EFAULT;
+                        break;
+                    }
+                    if( pObj->GetClsid() ==
+                        clsid( CStAmbiguousValueRef ) )
+                    {
+                        ret = -ENOENT;
+                        break;
+                    }
+                    // TODO replace the
+                    // AmbiguousValueRef node with pObj
+
+                }while( 0 );
+                return ret;
             }));
         }
     }}
@@ -4996,7 +5028,7 @@ param_assign returns [ ObjPtr pItem ]
         oItem.Push( ( guint32 )
             stparser::TOK_ASSIGN );
         oItem.SetIntProp(
-            propStRuleId, RuleRef_value );
+            propStRuleId, RuleRef_assign );
         $pItem = $ra.pItem;
     }}
     | TOK_NOT? name=variable_name TOK_OUTPUT_ASSIGN sv=symbolic_variable

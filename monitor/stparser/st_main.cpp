@@ -43,6 +43,7 @@ using namespace rpcf;
 #include "pragma.h"
 
 bool g_bTrace = false;
+CStParseContext* g_pParseCtx;
 
 static gint32 IsValidDir( const char* szDir )
 {
@@ -226,6 +227,8 @@ int main(int argc, char* argv[])
         return ret;
 
     CStParseContext oCtx;
+    g_pParseCtx = &oCtx;
+
     do{
 
         // Set up the parse context with a symbol table
@@ -441,6 +444,7 @@ cleanup:
 
     }while( 0 );
 
+    g_pParseCtx = nullptr;
     CoUninitialize();
     return ret;
 }
