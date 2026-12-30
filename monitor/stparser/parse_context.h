@@ -713,6 +713,7 @@ inline CStParseContext* GetParseContext();
 rpcf::HANDLE NewHandle();
 ObjPtr GetStObj( rpcf::HANDLE hObj );
 gint32 RegStObj( HANDLE hKey, ObjPtr pObj );
+gint32 RegStObj( ObjPtr pObj );
 
 }
 

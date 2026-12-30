@@ -2301,4 +2301,21 @@ gint32 RegStObj(
     return -EFAULT;
 }
 
+gint32 RegStObj( ObjPtr pObj )
+{
+    auto hKey = NewHandle();
+    auto pCtx = GetParseContext();
+    if( pCtx )
+    {
+        gint32 ret = pCtx->RegisterObject(
+            hKey, pObj );
+        if( ERROR( ret ) )
+            return ret;
+        CAstNodeBase* pNode = pObj;
+        pObj->m_hObj = hKey;
+        return STATUS_SUCCESS;
+    }
+    return -EFAULT;
+}
+
 }
