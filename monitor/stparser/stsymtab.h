@@ -134,7 +134,8 @@ class CStSymbol : public rpcf::CObjBase
 
     // the AST declaration node that introduced this
     // symbol
-    ObjPtr m_pDeclNode;
+    // ObjPtr m_pDeclNode;
+    rpcf::HANDLE m_hDeclNode = INVALID_HANDLE;
 
     // the scope that holds this symbol
     CStScope* m_pScope;
@@ -233,6 +234,8 @@ class CStSymbol : public rpcf::CObjBase
 
     inline bool IsReserved() const
     { return m_bResolved; }
+
+    ObjPtr GetDeclNode() const;
 };
 
 typedef CAutoPtr<clsid( CStSymbol ), CStSymbol> SymPtr;

@@ -120,6 +120,7 @@ struct CStExprBase : public CStAstNodeBase
         void* pctx, enumSymKind iKind )
     { return ERROR_FAIL; }
 
+    HANDLE m_hDeclNode = INVALID_HANDLE;
     virtual std::string GetNodeInfo() const override;
     virtual std::string GetSignature() const override;
     antlr4::Token*       m_pStart = nullptr;
@@ -381,9 +382,6 @@ struct CStMemberAccessExpr : public CStExprBase
     typedef CStExprBase super;
 
 
-    // struct declare node
-    ObjPtr m_pDeclNode;
-
     std::string m_strMember;
     gint32 m_iRefRank = 0;
 
@@ -409,7 +407,6 @@ struct CStInvocationExpr : public CStExprBase
 
 
     // method/function declare node
-    ObjPtr m_pDeclNode;
     gint32 m_iRefRank = 0;
     ObjPtr m_pParamList;
     stdstr m_strMethod;
@@ -705,7 +702,6 @@ struct CStEnumValueRef : public CStPrimaryExprNode
 {
     typedef CStPrimaryExprNode super;
 
-    CStEnumTypeDeclNode* m_pDeclNode = nullptr;
     stdstr m_strQualified;
     stdstr m_strValue;
     gint32 m_iIndex = -1;
@@ -727,7 +723,6 @@ struct CStNamedvalValueRef : public CStPrimaryExprNode
 {
     typedef CStPrimaryExprNode super;
 
-    CStNamedvalTypeDeclNode* m_pDeclNode = nullptr;
     stdstr m_strQualified;
     stdstr m_strValue;
     gint32 m_iIndex = -1;
@@ -788,7 +783,7 @@ namespace primary_expr
  *
  * Resolves the type named by 'Type#name', or the
  * symbol bound to the unqualified 'name', and
- * fills in m_pDeclNode/m_iIndex of the returned
+ * fills in m_hDeclNode/m_iIndex of the returned
  * CStEnumValueRef or CStNamedvalValueRef.
  * Returns a CStAmbiguousValueRef when the type is
  * not visible yet, or an empty ObjPtr after
@@ -812,7 +807,6 @@ struct CStSymbolicVariableRef: public CStPrimaryExprNode
     typedef CStPrimaryExprNode super;
 
     // the variable declare node
-    ObjPtr m_pDeclNode;
     stdstr m_strQualified;
     stdstr m_strVarName;
     std::vector< ObjPtr > m_vecMultiElemChain;
@@ -1056,7 +1050,7 @@ struct CStTypeDeclNode : public CStSymbolDeclNode
     gint32 m_iRefRank = 0;
 
     // the type instance of the m_iDirectType
-    ObjPtr m_pDirectType;
+    HANDLE m_hDirectType;
 
     // pointer to CStDataTypeDeclNode
     ObjPtr m_pDtd; 
@@ -1188,7 +1182,7 @@ struct CStStructTypeDeclNode :
     struct CStructMember
     {
         std::string m_strName;
-        ObjPtr m_pType;
+        HANDLE m_hType;
         ObjPtr m_pInitialValue;
         // for 'AT direct_address', a CStDirectAddressNode
         ObjPtr m_pDirectAddr;
@@ -1289,6 +1283,8 @@ struct CStArrayTypeDeclNode :
 
     bool IsSymbolResolved() const override;
     virtual std::string GetNodeInfo() const override;
+    virtual void ReplaceAmbiguousNode(
+        CStTypeDeclNode* pAmbiguous ) override;
 };
 
 struct CStStringTypeDeclNode :
@@ -1450,7 +1446,7 @@ struct CStVarDeclNode : public CStSymbolDeclNode
 
     std::string m_strName;
     std::vector< std::string > m_vecNames;
-    ObjPtr m_pType;
+    HANDLE m_hType;
     ObjPtr m_pInitialValue;
     enumVarCategory m_eCategory;
     enumVarQualifier m_eQualifier;
@@ -1814,7 +1810,7 @@ struct CStPouDeclNode : public CStTypeDeclNode
     std::vector< ObjPtr > m_vecExternalVars;
 
     std::string m_strExtends;
-    ObjPtr m_pBaseType;
+    HANDLE m_hBaseType;
 
     bool m_bReturn = false;
     ObjPtr m_pReturnType;
@@ -2084,7 +2080,7 @@ struct CStVarConfigDecl : public CStAstNodeBase
     };
 
     std::string m_strInstancePath;
-    ObjPtr m_pType;
+    HANDLE m_hType;
     std::vector< CInstanceConfig > m_vecConfigs;
 
     CStVarConfigDecl() : super()

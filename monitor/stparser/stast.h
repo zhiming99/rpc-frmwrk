@@ -28,14 +28,14 @@ namespace stc
 {
 
 struct CStAstNodeBase :
-    public rpcf::CObjBase
+    public CObjBase
 {
     typedef CObjBase super;
     guint32 m_dwFlags = 0;
     CStAstNodeBase():super()
     {} 
     CStAstNodeBase* m_pParent = nullptr;
-    rpcf::HANDLE m_hObj = 0;
+    HANDLE m_hObj = 0;
 
     // the file index in the include file stack.
     // -1 means the file to parse.
@@ -60,10 +60,11 @@ struct CStAstNodeBase :
     virtual std::string GetNodeInfo() const 
     { return ""; }
 
-    rpcf::HANDLE GetHandle() const
+    HANDLE GetHandle() const
     { return m_hObj; }
 
-    void SetHandle();
+    void SetHandle(
+        HANDLE hObj = INVALID_HANDLE );
 };
 
 

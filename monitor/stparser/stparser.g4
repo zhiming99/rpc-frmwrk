@@ -95,7 +95,7 @@ decl_set
             pScope->PushUsingArr( vecUsings );
 
             auto pSym = pGlobal->m_pSymbol;
-            auto pNode = pSym->m_pDeclNode;
+            auto pNode = GetStObj( pSym->m_hDeclNode );
             auto pnsd = ( CStNamespaceDecl* )pNode;
             if( pnsd )
             {
@@ -109,7 +109,7 @@ decl_set
                 auto ret = pnsd->ResolveUsingNs( pCtx );
                 if( ERROR( ret ) )
                 {
-                    ost.AddUnsolved( pSym->m_pDeclNode,
+                    ost.AddUnsolved( pNode,
                     ([]( ObjPtr& pObj, void* pctx )->gint32
                     {
                         CStNamespaceDecl* pnsd = pObj;
@@ -196,11 +196,12 @@ namespace_decl
             auto& pSym = pScope->m_pSymbol;
             pSym->SetTokens(
                 $TOK_NAMESPACE, $TOK_END_NAMESPACE );
-            CStNamespaceDecl* pnsd = pSym->m_pDeclNode;
+            CStNamespaceDecl* pnsd =
+                GetStObj( pSym->m_hDeclNode );
             auto ret = pnsd->ResolveUsingNs( pCtx );
             if( ERROR( ret ) )
             {
-                ost.AddUnsolved( pSym->m_pDeclNode,
+                ost.AddUnsolved( ObjPtr( pnsd ),
                 ([]( ObjPtr& pObj, void* pctx )->gint32
                 {
                     CStNamespaceDecl* pnsd = pObj;
@@ -451,6 +452,7 @@ var_access returns [ObjPtr pExpr]
         auto psv = ( CStSymbolicVariableRef* )pObj;
         psv->m_strVarName =
             $variable_name.ctx->getText();
+        RegStObj( pObj );
         $pExpr = pObj;
     }
     ;
@@ -984,7 +986,7 @@ primary_expr returns [ ObjPtr pExpr ]
             {
                 gint32 ret = 0;
                 do{
-                    auto pCtx = reinterpet_cast
+                    auto pCtx = reinterpret_cast
                         < CStParseContext* >( pctx );
                     auto ost = pCtx->m_oSymTab;
                     CParamList oParams(
@@ -1461,6 +1463,7 @@ invocation_header returns [ ObjPtr pSymVar ]
         if( $TOK_THIS )
             psv->m_bThis = true;
         psv->m_bCall = true;
+        RegStObj( pObj );
         $pSymVar = pObj;
     }}
     | TOK_THIS
@@ -1470,6 +1473,7 @@ invocation_header returns [ ObjPtr pSymVar ]
         auto psv = ( CStSymbolicVariableRef* )pObj;
         psv->m_bThis = true;
         psv->m_bCall = true;
+        RegStObj( pObj );
         $pSymVar = pObj;
     }}
     | fb_instance_name
@@ -1614,6 +1618,7 @@ fb_decl returns [ ObjPtr pDecl ]
                           { elem, nullptr } );
               }
           }
+          RegStObj( pObj );
 
           USINGS_ARR vecUsings;
           if( $udl.ctx != nullptr )
@@ -1638,6 +1643,7 @@ fb_decl returns [ ObjPtr pDecl ]
           {
               pfb->m_pSymbol = pSym;
           }
+          pSym->m_hDeclNode = pfb->GetHandle();
           $pDecl = pObj;
       }}
       fb_var_decls*
@@ -1986,19 +1992,19 @@ var_decls
     ;
 
 var_decl returns [ ObjPtr pElemInfo ]
-    : il=identifier_list TOK_COLON vmi=var_member_init
+    : il=identifier_list TOK_COLON vt=var_type
     {{
         CParamList oElemInfo;
         oElemInfo.Push( $il.pNames );
         oElemInfo.SetIntProp(
             propStRuleId, RuleVar_decl );
-        if( !$vmi.pTypeInfo.IsEmpty() )
+        if( !$vt.pTypeInfo.IsEmpty() )
             oElemInfo.SetObjPtr(
-                propStTypeData, $vmi.pTypeInfo );
+                propStTypeData, $vt.pTypeInfo );
         oElemInfo.SetIntPtr(
             4, ( guint32* )$il.start );
         oElemInfo.SetIntPtr(
-            5, ( guint32* )$vmi.stop );
+            5, ( guint32* )$vt.stop );
         $pElemInfo = oElemInfo.GetCfg();
     }}
     ;
@@ -2607,6 +2613,7 @@ simple_type_decl returns [ ObjPtr pTypeDecl ]
                 break;
             }
 
+            RegStObj( pNode );
             CStTypeDeclNode* ptd = pNode;
 
             SymPtr pSym;
@@ -2622,7 +2629,7 @@ simple_type_decl returns [ ObjPtr pTypeDecl ]
                 break;
             }
             pSym->SetTokens( $st.start, $si.stop );
-            pSym->m_pDeclNode = pNode;
+            pSym->m_hDeclNode = ptd->GetHandle();
             ptd->m_pSymbol = pSym;
             $pTypeDecl = pNode;
 
@@ -2730,6 +2737,7 @@ subrange_type_decl returns [ ObjPtr pTypeDecl ]
                 break;
             }
 
+            RegStObj( pNode );
             CStTypeDeclNode* ptd = pNode;
 
             SymPtr pSym;
@@ -2745,7 +2753,7 @@ subrange_type_decl returns [ ObjPtr pTypeDecl ]
                 break;
             }
             pSym->SetTokens( $stn.start, $si.stop );
-            pSym->m_pDeclNode = pNode;
+            pSym->m_hDeclNode = ptd->GetHandle();
             ptd->m_pSymbol = pSym;
             $pTypeDecl = pNode;
 
@@ -2866,6 +2874,7 @@ enum_type_decl returns [ ObjPtr pTypeDecl ]
                 break;
             }
 
+            RegStObj( pNode );
             CStTypeDeclNode* ptd = pNode;
             CStEnumTypeDeclNode* petd = pNode;
 
@@ -2887,7 +2896,7 @@ enum_type_decl returns [ ObjPtr pTypeDecl ]
             if( ERROR( ret ) )
                 break;
             pSym->SetTokens( $etn.start, $si.stop );
-            pSym->m_pDeclNode = pNode;
+            pSym->m_hDeclNode = ptd->GetHandle();
             ptd->m_pSymbol = pSym;
 
             $pTypeDecl = pNode;
@@ -2918,7 +2927,7 @@ enum_type_decl returns [ ObjPtr pTypeDecl ]
                 petd->m_vecValNames.push_back( strName );
                 petd->m_vecValSyms.push_back( pValSym );
 
-                pValSym->m_pDeclNode = pNode;
+                pValSym->m_hDeclNode = ptd->GetHandle();
                 antlr4::Token *pStart = nullptr;
                 antlr4::Token *pStop = nullptr;
                 oCfg.GetIntPtr( 1, ( guint32*& )pStart );
@@ -3007,6 +3016,7 @@ namedval_type_decl returns [ ObjPtr pTypeDecl ]
                 break;
             }
 
+            RegStObj( pNode );
             CStNamedvalTypeDeclNode* pntd = pNode;
             CStTypeDeclNode* ptd = pNode;
             stdstr strBaseType = $nvt.ctx->getText();
@@ -3040,7 +3050,7 @@ namedval_type_decl returns [ ObjPtr pTypeDecl ]
                 break;
             }
             pSym->SetTokens( $ntn.start, $si.stop );
-            pSym->m_pDeclNode = pNode;
+            pSym->m_hDeclNode = ptd->GetHandle();
             ptd->m_pSymbol = pSym;
 
             $pTypeDecl = pNode;
@@ -3087,7 +3097,7 @@ namedval_type_decl returns [ ObjPtr pTypeDecl ]
                 oCfg.GetIntPtr( 2, ( guint32*& )pStop );
                 if( pStart && pStop )
                     pValSym->SetTokens( pStart, pStop );
-                pValSym->m_pDeclNode = pNode;
+                pValSym->m_hDeclNode = pntd->GetHandle();
 
                 CStAstNodeBase* pAst = pInitExpr;
                 if( pAst )
@@ -3152,6 +3162,7 @@ namedval_value returns [ ObjPtr pNode ]
         pVal->m_strQualified = strQualified;
         pVal->m_strValue = $val.ctx->getText();
         pVal->SetTokens( $nta.start, $val.stop );
+        RegStObj( pNode );
         $pNode = pNode;
     }
     ;
@@ -3540,6 +3551,7 @@ string_type_decl returns [ ObjPtr pTypeDecl ]
                 break;
             }
 
+            RegStObj( pNode );
             CStTypeDeclNode* ptd = pNode;
 
             SymPtr pSym;
@@ -3550,7 +3562,7 @@ string_type_decl returns [ ObjPtr pTypeDecl ]
             if( ERROR( ret ) )
                 break;
             pSym->SetTokens( $stn.start, $si.stop );
-            pSym->m_pDeclNode = pNode;
+            pSym->m_hDeclNode = ptd->GetHandle();
             ptd->m_pSymbol = pSym;
             $pTypeDecl = pNode;
 
@@ -3758,6 +3770,7 @@ ref_addr returns [ ObjPtr pExpr ]
                 auto psv = ( CStSymbolicVariableRef* )pNode;
                 psv->m_strVarName = strName;
                 psv->m_iRefRank = iRank;
+                RegStObj( pNode );
             }
         }
 
@@ -3782,6 +3795,7 @@ ref_deref returns [ ObjPtr pExpr ]
         psv->m_bRef = true;
         psv->m_iRefRank = $caret_list.iCount;
         psv->m_strVarName = $ref_name.ctx->getText();
+        RegStObj( pObj );
         $pExpr = pObj;
     }
     ;
@@ -3850,6 +3864,8 @@ class_decl returns [ ObjPtr pDecl ]
               }
           }
 
+          RegStObj( pObj );
+
           USINGS_ARR vecUsings;
           if( $udl.ctx != nullptr )
               vecUsings = $udl.vecUsings;
@@ -3872,6 +3888,7 @@ class_decl returns [ ObjPtr pDecl ]
           else
           {
               pCls->m_pSymbol = pSym;
+              pSym->m_hDeclNode = pCls->GetHandle();
           }
           $pDecl = pObj;
       }}
@@ -3994,6 +4011,7 @@ interface_decl returns [ ObjPtr pDecl ]
                       { elem, nullptr } );
           }
 
+          RegStObj( pIf );
           USINGS_ARR vecUsings;
           if( $udl.ctx != nullptr )
               vecUsings = $udl.vecUsings;
@@ -4017,6 +4035,7 @@ interface_decl returns [ ObjPtr pDecl ]
           {
               pSym->SetTokens($TOK_INTERFACE, $name.stop);
               pIf->m_pSymbol = pSym;
+              pSym->m_hDeclNode = pIf->GetHandle();
           }
           $pDecl = pObj;
       }}
@@ -4202,6 +4221,7 @@ property_prototype returns [ ObjPtr pDecl ]
                 "Error: property '%s' missing type",
                 $dta.ctx->getText() );
         }
+        RegStObj( pObj );
         auto pSym = ost.DeclareScopeOwner(
             symProperty, scopePou,
             strName, pObj );
@@ -4219,6 +4239,7 @@ property_prototype returns [ ObjPtr pDecl ]
             pSym->SetTokens(
                 $sg.start, $TOK_END_PROPERTY );
             ppd->m_pSymbol = pSym;
+            pSym->m_hDeclNode = ppd->GetHandle();
         }
         $pDecl = pObj;
         ost.PopScope();
@@ -4671,6 +4692,7 @@ method_decl returns [ ObjPtr pDecl ]
         }
         pmd->m_bOverride = $ovr.bOverride;
 
+        RegStObj( pObj );
         auto pSym = ost.DeclareScopeOwner(
             symMethod, scopePou,
             strName, pObj );
@@ -4686,6 +4708,7 @@ method_decl returns [ ObjPtr pDecl ]
         else
         {
             pmd->m_pSymbol = pSym;
+            pSym->m_hDeclNode = pmd->GetHandle();
         }
         $pDecl = pObj;
     }}
@@ -5118,6 +5141,7 @@ property_decl returns [ ObjPtr pDecl ]
             ppd->m_eAccessType =
                 ( enumVarAccessType )$asp.iAcc;
 
+        RegStObj( pObj );
         if( !$dta.pDataInfo.IsEmpty() )
         {
             if( ppd->m_iTypeId == TOK_PROPERTY_GET )
@@ -5150,9 +5174,10 @@ property_decl returns [ ObjPtr pDecl ]
         {
             if( elem->m_eKind != symProperty )
                 continue;
-            if( elem->m_pDeclNode.IsEmpty() )
+            if( elem->m_hDeclNode == INVALID_HANDLE )
                 continue;
-            CStPropertyDecl* ppd1 = elem->m_pDeclNode;
+            CStPropertyDecl* ppd1 =
+                GetStObj( elem->m_hDeclNode );
             if( !ppd1 )
                 continue;
             if( ppd1->m_iTypeId == ppd->m_iTypeId ||
@@ -5188,6 +5213,7 @@ property_decl returns [ ObjPtr pDecl ]
             else
             {
                 ppd->m_pSymbol = pSym;
+                pSym->m_hDeclNode = ppd->GetHandle();
             }
         }
         $pDecl = pObj;
@@ -5476,7 +5502,7 @@ var_decls_init_set returns [ ObjPtr pElemInfo ]
     ;
 
 // Var member init
-var_member_init returns [ ObjPtr pTypeInfo ]
+var_type returns [ ObjPtr pTypeInfo ]
     : s1=simple_spec_init
     {{ $pTypeInfo = $s1.pTypeInfo; }}
     | s2=string_spec
@@ -5486,18 +5512,22 @@ var_member_init returns [ ObjPtr pTypeInfo ]
     // | avd=array_var_decl
     | avd=array_spec
     {{
-        // TODO: array_var_decl repeats an
-        // identifier list before the spec; the
-        // type info is not wired yet
+        $pTypeInfo = $avd.pTypeInfo;
     }}
+    // BUGBUG: IEC spec declared variable_list
+    // twice with struct_var_decl
     //| svd=struct_var_decl
     | svd=struct_type_access
     {{
-        // TODO: struct_var_decl names a struct
-        // type; not wired yet
+        /* unreachable alternative */
+        DebugPrint( $svd.start->getLine(),
+            "We should not be here "
+            "'var_type:struct_type_access'" );
     }}
-    | sd=struct_type_decl
-    {{ $pTypeInfo = $sd.pTypeInfo; }}
+    | sd=struct_decl
+    {{ 
+        $pTypeInfo = $sd.pTypeInfo;
+    }}
     ;
 
 keywords

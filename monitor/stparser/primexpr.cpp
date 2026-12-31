@@ -96,109 +96,137 @@ ObjPtr BuildStValueRefNode(
     if( pref == nullptr )
         return ObjPtr();
 
-    auto& ost = pCtx->m_oSymTab;
-    SymPtr pSym;
-    gint32 iType = -1;
+    ObjPtr pObj;
     gint32 ret = 0;
-
-    ObjPtr pDirectType;
-
+    const char* szRefText = nullptr;
     stdstr strRefText;
-    if( pref->m_strQualified.size() )
-    {
-        strRefText =
-            pref->m_strQualified + "#" +
-            pref->m_strValue;
-    }
-    else
-    {
-        strRefText = pref->m_strValue;
-    }
-    auto szRefText = strRefText.c_str();
+    do{
+        auto& ost = pCtx->m_oSymTab;
+        SymPtr pSym;
+        gint32 iType = -1;
 
-    if( !pref->m_strQualified.empty() )
-    {
-        // 'Type#name': the qualifier must name a
-        // data type
-        std::vector< stdstr > vecComps =
-            ost.BreakdownQualified(
-                pref->m_strQualified );
-        auto pScope = ost.GetCurrentScope();
-        ret = ResolveTypeToDirectType(
-            pCtx, vecComps, symDataType, pScope,
-            pSym, iType, pDirectType );
-        if( ERROR( ret ) || pSym.IsEmpty() )
-            return MakeStAmbiguousValueRef( pRef );
-    }
-    else
-    {
-        // bare name: could be an enum value, a
-        // named value or a variable
-        gint32 iOffset = -1;
-        ret = ResolveSymbolicRef( pCtx,
-            pref->m_strValue, pSym, iOffset );
-        if( ERROR( ret ) || pSym.IsEmpty() ||
-            pSym->m_pDeclNode.IsEmpty() )
-            return MakeStAmbiguousValueRef( pRef );
+        ObjPtr pDirectType;
 
-        gint32 iClsid = pSym->m_pDeclNode->GetClsid();
-        if( iClsid == clsid( CStEnumTypeDeclNode ) )
-            iType = stparser::RuleEnum_type_decl;
-        else if( iClsid == clsid( CStNamedvalTypeDeclNode ) )
-            iType = stparser::RuleNamedval_type_decl;
+        if( pref->m_strQualified.size() )
+        {
+            strRefText =
+                pref->m_strQualified + "#" +
+                pref->m_strValue;
+        }
         else
         {
-            // TODO: a variable or another kind of
-            // symbol
-            return MakeStAmbiguousValueRef( pRef );
+            strRefText = pref->m_strValue;
         }
-    }
+        szRefText = strRefText.c_str();
 
-    if( iType == stparser::RuleEnum_type_decl )
-    {
-        CStEnumTypeDeclNode* petd = pSym->m_pDeclNode;
-        if( petd == nullptr )
-            return MakeStAmbiguousValueRef( pRef );
-
-        gint32 i = FindStValueIndex(
-            petd->m_vecValNames, pref->m_strValue );
-        if( i < 0 )
+        if( !pref->m_strQualified.empty() )
         {
-            pCtx->LogError( pref->m_pStart,
-                "Error undeclared enum value '%s'.",
-                szRefText != nullptr ? szRefText : "" );
-            return ObjPtr();
+            // 'Type#name': the qualifier must name a
+            // data type
+            std::vector< stdstr > vecComps =
+                ost.BreakdownQualified(
+                    pref->m_strQualified );
+            auto pScope = ost.GetCurrentScope();
+            ret = ResolveTypeToDirectType(
+                pCtx, vecComps, symDataType, pScope,
+                pSym, iType, pDirectType );
+            if( ERROR( ret ) || pSym.IsEmpty() )
+            {
+                pObj = MakeStAmbiguousValueRef( pRef );
+                break;
+            }
         }
-        pref->m_pDeclNode = pSym->m_pDeclNode;
-        pref->m_iIndex = i;
-        pref->SetTokens( pref->m_pStart, pref->m_pStop );
-        return pRef;
-    }
-
-    if( iType == stparser::RuleNamedval_type_decl )
-    {
-        CStNamedvalTypeDeclNode* pntd = pSym->m_pDeclNode;
-        if( pntd == nullptr )
-            return MakeStAmbiguousValueRef( pRef );
-
-        gint32 i = FindStValueIndex(
-            pntd->m_vecValNames, pref->m_strValue );
-        if( i < 0 )
+        else
         {
-            pCtx->LogError( pref->m_pStart,
-                "Error undeclared namedval '%s'.",
-                szRefText != nullptr ? szRefText : "" );
-            return ObjPtr();
+            // bare name: could be an enum value, a
+            // named value or a variable
+            gint32 iOffset = -1;
+            ret = ResolveSymbolicRef( pCtx,
+                pref->m_strValue, pSym, iOffset );
+            if( ERROR( ret ) || pSym.IsEmpty() ||
+                pSym->m_hDeclNode == INVALID_HANDLE )
+            {
+                pObj = MakeStAmbiguousValueRef( pRef );
+                break;
+            }
+
+            gint32 iClsid =
+                GetStObj( pSym->m_hDeclNode )->GetClsid();
+            if( iClsid == clsid( CStEnumTypeDeclNode ) )
+                iType = stparser::RuleEnum_type_decl;
+            else if( iClsid == clsid( CStNamedvalTypeDeclNode ) )
+                iType = stparser::RuleNamedval_type_decl;
+            else
+            {
+                // TODO: a variable or another kind of
+                // symbol
+                pObj = MakeStAmbiguousValueRef( pRef );
+                break;
+            }
         }
 
-        ObjPtr pObj;
-        pObj.NewObj( clsid( CStNamedvalValueRef ) );
-        CStNamedvalValueRef* pnref = pObj;
-        pnref->m_strValue = pref->m_strValue;
-        pnref->m_strQualified = pref->m_strQualified;
-        pnref->m_pDeclNode = pSym->m_pDeclNode;
-        pnref->m_iIndex = i;
-        pnref->SetTokens( pref->m_pStart, pref->m_pStop );
+        if( iType == stparser::RuleEnum_type_decl )
+        {
+            CStEnumTypeDeclNode* petd =
+                GetStObj( pSym->m_hDeclNode );
+            if( petd == nullptr )
+            {
+                pObj = MakeStAmbiguousValueRef( pRef );
+                break;
+            }
+
+            gint32 i = FindStValueIndex(
+                petd->m_vecValNames, pref->m_strValue );
+            if( i < 0 )
+            {
+                pCtx->LogError( pref->m_pStart,
+                    "Error undeclared enum value '%s'.",
+                    szRefText != nullptr ? szRefText : "" );
+                ret = -EINVAL;
+                break;
+            }
+            pref->m_hDeclNode = pSym->m_hDeclNode;
+            pref->m_iIndex = i;
+            pref->SetTokens( pref->m_pStart, pref->m_pStop );
+            pObj = pref;
+            break;
+        }
+
+        if( iType == stparser::RuleNamedval_type_decl )
+        {
+            CStNamedvalTypeDeclNode* pntd = 
+                GetStObj( pSym->m_hDeclNode );
+            if( pntd == nullptr )
+            {
+                pObj = MakeStAmbiguousValueRef( pRef );
+                break;
+            }
+
+            gint32 i = FindStValueIndex(
+                pntd->m_vecValNames, pref->m_strValue );
+            if( i < 0 )
+            {
+                pCtx->LogError( pref->m_pStart,
+                    "Error undeclared namedval '%s'.",
+                    szRefText != nullptr ? szRefText : "" );
+                ret = -EINVAL;
+                break;
+            }
+
+            ObjPtr pObj;
+            pObj.NewObj( clsid( CStNamedvalValueRef ) );
+            CStNamedvalValueRef* pnref = pObj;
+            pnref->m_strValue = pref->m_strValue;
+            pnref->m_strQualified = pref->m_strQualified;
+            pnref->m_hDeclNode = pSym->m_hDeclNode;
+            pnref->m_iIndex = i;
+            pnref->SetTokens( pref->m_pStart, pref->m_pStop );
+            break;
+        }
+    }while( 0 );
+    if( !pObj.IsEmpty() && SUCCEEDED( ret ) )
+    {
+        RegStObj( pObj );
         return pObj;
     }
 
@@ -451,18 +479,22 @@ gint32 ResolveStSymbolicVariableRef(
         CStTypeDeclNode* pCurType = nullptr;
         if( pSym->m_eKind == symVariable )
         {
-            if( !pSym->m_pDeclNode.IsEmpty() &&
-                pSym->m_pDeclNode->GetClsid() ==
+            ObjPtr pAst =
+                GetStObj( pSym->m_hDeclNode );
+            if( pSym->m_hDeclNode != INVALID_HANDLE &&
+                pAst->GetClsid() ==
                     clsid( CStVarDeclNode ) )
             {
-                CStVarDeclNode* pVar = pSym->m_pDeclNode;
-                if( !pVar->m_pType.IsEmpty() )
-                    pCurType = pVar->m_pType;
+                CStVarDeclNode* pVar = pAst;
+                if( pVar->m_hType != INVALID_HANDLE )
+                    pCurType =
+                        GetStObj( pVar->m_hType );
             }
         }
         else if( pSym->m_eKind == symFunction )
         {
-            CStFunctionDecl* pFunc = pSym->m_pDeclNode;
+            CStFunctionDecl* pFunc = 
+                GetStObj( pSym->m_hDeclNode );
             if( !pFunc->m_bReturn && vecChain.size() )
             {
                 pCtx->LogError( pRef->m_pStart,
@@ -481,7 +513,7 @@ gint32 ResolveStSymbolicVariableRef(
         }
         else
         {
-            pCurType = pSym->m_pDeclNode;
+            pCurType = GetStObj( pSym->m_hDeclNode );
         }
 
         // resolve the type along the
@@ -498,7 +530,8 @@ gint32 ResolveStSymbolicVariableRef(
                 break;
             }
             if( IsDerivedType( pCurType->m_iTypeId ) )
-                pCurType = pCurType->m_pDirectType;
+                pCurType = GetStObj(
+                    pCurType->m_hDirectType );
             if( pCurType == nullptr )
             {
                 // TODO:emit unexpected error
@@ -559,7 +592,8 @@ gint32 ResolveStSymbolicVariableRef(
                     ret = -EINVAL;
                     break;
                 }
-                pCurType = pCurType->m_pDirectType;
+                pCurType = GetStObj(
+                    pCurType->m_hDirectType );
             }
             else if( iClsid ==
                 clsid( CStMemberAccessExpr ) )
@@ -572,7 +606,7 @@ gint32 ResolveStSymbolicVariableRef(
                     break;
                 // what CStMemberAccessExpr::IsSymbolResolved
                 // and the later passes look at
-                pelem->m_pDeclNode = pType;
+                pelem->m_hDeclNode = pType->GetHandle();
                 pCurType = pType;
             }
             else if( iClsid ==
@@ -596,7 +630,7 @@ gint32 ResolveStSymbolicVariableRef(
         }
         if( ERROR( ret ) )
             break;
-        pRef->m_pDeclNode = pSym->m_pDeclNode;
+        pRef->m_hDeclNode = pSym->m_hDeclNode;
         pRef->m_bFb = ( pSym->m_eKind == symFunctionBlock );
         pRef->m_bClass = ( pSym->m_eKind == symClass );
 

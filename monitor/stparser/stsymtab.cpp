@@ -26,6 +26,7 @@
 #include "defines.h"
 using namespace rpcf;
 #include "stsymtab.h"
+#include "st_parser_ext.h"
 
 namespace stc
 {
@@ -36,6 +37,9 @@ bool AllowOverload( enumSymKind iKind )
         return true;
     return false;
 }
+
+ObjPtr CStSymbol::GetDeclNode() const
+{ return GetStObj( this->m_hDeclNode ); }
 
 gint32 CStScope::AddSymbol( SymPtr pSymbol )
 {
@@ -224,7 +228,6 @@ gint32 CStSymbolTable::Declare(
     pSym->m_eKind = eKind;
     pSym->m_eCategory = eCategory;
     pSym->m_strTypeName = strTypeName;
-    pSym->m_pDeclNode = pDeclNode;
     gint32 ret = 0;
     ret = pScope->AddSymbol( pSym );
     if( ret == -EEXIST )
@@ -591,11 +594,12 @@ CStSymbolTable::CStSymbolTable()
     pSym->m_strName = GLOBAL_SCOPE_MARK;
     pSym->m_eKind = symNamespace;
     pSym->m_pScope = m_pGlobal;
-    pSym->m_pDeclNode.NewObj(
+    ObjPtr pGlobalNode;
+    pGlobalNode.NewObj(
         clsid( CStNamespaceDecl ) );
-    auto& pNode = pSym->m_pDeclNode;
-    auto pnsd =
-        ( CStNamespaceDecl* )pNode;
+    RegStObj( pGlobalNode );
+    auto pnsd = ( CStNamespaceDecl* )pGlobalNode;
+    pSym->m_hDeclNode = pnsd->GetHandle();
     pnsd->m_pSymbol = pSym;
     m_pGlobal->m_pSymbol = pSym;
 }

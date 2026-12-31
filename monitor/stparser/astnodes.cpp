@@ -51,7 +51,6 @@ if( CheckCyclic( _iClsid ) ) \
 namespace stc
 {
 
-
 bool IsDerivedType( gint32 iType );
 bool IsArrayType( gint32 iType );
 bool IsStringType( gint32 iType );
@@ -149,8 +148,13 @@ gint32 CStDataTypeDeclNode::ResolveUsingNs(
     return ret;
 }
 
-void CStAstNodeBase::SetHandle()
-{ m_hObj = NewHandle(); }
+void CStAstNodeBase::SetHandle( HANDLE hObj )
+{
+    if( hObj == INVALID_HANDLE )
+        m_hObj = NewHandle();
+    else
+        m_hObj = hObj;
+}
 
 // ========================================================================
 // CStTypeDeclNode Implementation
@@ -175,14 +179,19 @@ CStTypeDeclNode& CStTypeDeclNode::operator=(
     m_iState = tsUnresolved;
 
     // set the symbol's declare node to this one
-    m_pDirectType = rhs.m_pDirectType;
+    m_hDirectType = rhs.m_hDirectType;
 
     // node for type resolution
     m_pDtd = rhs.m_pDtd; 
 
     // overwriting sym's declnode as the last to
     // avoid releasing rhs unexpectedly.
-    m_pSymbol->m_pDeclNode = ObjPtr( this );
+    this->SetHandle( rhs.GetHandle() );
+    if( m_pSymbol )
+    {
+        m_pSymbol->m_hDeclNode =
+            this->GetHandle();
+    }
     this->SetParent( rhs.GetParent() );
     return *this;
 }
@@ -265,7 +274,10 @@ gint32 CStTypeDeclNode::ResolveOwnSymbol(
             pScope, pSym, iType, pDirectType );
         if( SUCCEEDED( ret ) &&
             !pDirectType.IsEmpty() )
-            m_pDirectType = pDirectType;
+        {
+            CStAstNodeBase* pNode = pDirectType;
+            m_hDirectType = pNode->GetHandle();
+        }
 
         if( !pSym.IsEmpty() )
             this->m_oTypeRef.second = pSym;
@@ -399,6 +411,9 @@ gint32 BuildStSimpleTypeNode( const ObjPtr& pTypeInfo,
         ret = pTypeNode.NewObj(
             clsid( CStSimpleTypeDeclNode ) );
     }
+
+    RegStObj( pTypeNode );
+
     if( ERROR( ret ) )
         return ret;
     if( pTypeNode.IsEmpty() )
@@ -447,6 +462,7 @@ gint32 BuildStSubrangeTypeNode( const ObjPtr& pTypeInfo,
     if( pTypeNode.IsEmpty() )
         return -ENOMEM;
 
+    RegStObj( pTypeNode );
     CStTypeDeclNode* ptd = pTypeNode;
     ptd->m_pTypeInit = pTypeInit;
     ptd->m_oTypeRef = { strBaseType, nullptr };
@@ -484,6 +500,7 @@ gint32 BuildStEnumTypeNode( const ObjPtr& pTypeInfo,
     if( pTypeNode.IsEmpty() )
         return -ENOMEM;
 
+    RegStObj( pTypeNode );
     CStTypeDeclNode* ptd = pTypeNode;
     CStEnumValueRef* pRef = pTypeInit;
 
@@ -491,7 +508,7 @@ gint32 BuildStEnumTypeNode( const ObjPtr& pTypeInfo,
         ptd->m_pTypeInit = pTypeInit;
 
     if( pRef )
-        pRef->m_pDeclNode = pTypeNode;
+        pRef->m_hDeclNode = ptd->GetHandle();
 
     ptd->m_oTypeRef = {
         szName != nullptr ? szName : "", nullptr };
@@ -563,10 +580,10 @@ gint32 BuildStArrayTypeNode( const ObjPtr& pTypeInfo,
             break;
         }
 
-        // prop 1 is TOK_ARRAY for an inline 'ARRAY [..] OF T',
-        // and RuleDerived_type_access for a bare name of an
-        // existing array type, which resolves to that type
-        // later
+        // prop 1 is TOK_ARRAY for an inline 'ARRAY
+        // [..] OF T', and RuleDerived_type_access for
+        // a bare name of an existing array type, which
+        // resolves to that type later
         if( IsDerivedType( iType ) &&
             pTypeInit.IsEmpty() )
         {
@@ -578,6 +595,7 @@ gint32 BuildStArrayTypeNode( const ObjPtr& pTypeInfo,
             ptd1->m_pTypeInit = pTypeInit;
             ptd1->m_oTypeRef = { strType, nullptr };
             ptd1->m_iTypeId = iType;
+            RegStObj( pTypeNode );
             break;
         }
 
@@ -593,6 +611,7 @@ gint32 BuildStArrayTypeNode( const ObjPtr& pTypeInfo,
             break;
         }
 
+        RegStObj( pTypeNode );
         CStArrayTypeDeclNode* ptd = pTypeNode;
 
         // explicit array declaration
@@ -638,7 +657,8 @@ gint32 BuildStArrayTypeNode( const ObjPtr& pTypeInfo,
                     pElemTypeData, pElemNode );
                 if( ERROR( ret ) )
                     break;
-                ptd->m_pDirectType = pElemNode;
+                CStAstNodeBase* past = pElemNode;
+                ptd->m_hDirectType = past->GetHandle() ;
             }
         }
         else 
@@ -684,6 +704,7 @@ gint32 BuildStStringTypeNode( const ObjPtr& pTypeInfo,
     if( pTypeNode.IsEmpty() )
         return -ENOMEM;
 
+    RegStObj( pTypeNode );
     CStTypeDeclNode* ptd = pTypeNode;
     CParamList oTypeInit;
     ret = oTypeInit.CopyProp( propStTypeInit, pTypeInfo );
@@ -762,7 +783,8 @@ gint32 BuildStRefTypeNode( const ObjPtr& pTypeInfo,
         ret = BuildStStringTypeNode( pTypeData, pElemNode );
         if( ERROR( ret ) )
             return ret;
-        ptd->m_pDirectType = pElemNode;
+        CStAstNodeBase* past = pElemNode;
+        ptd->m_hDirectType = past->GetHandle();
     }
 
     if( !pTypeData.IsEmpty() )
@@ -813,6 +835,7 @@ gint32 BuildStStructTypeNode( const ObjPtr& pTypeInfo,
         ptd->m_pTypeInit = pTypeInit;
         ptd->m_oTypeRef = { strType, nullptr };
         ptd->m_iTypeId = iType;
+        RegStObj( pTypeNode );
         return 0;
     }
 
@@ -823,6 +846,7 @@ gint32 BuildStStructTypeNode( const ObjPtr& pTypeInfo,
     if( pTypeNode.IsEmpty() )
         return -ENOMEM;
 
+    RegStObj( pTypeNode );
     CStStructTypeDeclNode* pst = pTypeNode;
     pst->m_pTypeInit = pTypeInit;
     pst->m_oTypeRef = { strType, nullptr };
@@ -912,7 +936,7 @@ gint32 BuildStStructTypeNode( const ObjPtr& pTypeInfo,
             pst->m_vecMembers.emplace_back();
             auto& member = pst->m_vecMembers.back();
             member.m_strName = strName;
-            member.m_pType = pMemberType;
+            member.m_hType = ptd->GetHandle();
             member.m_pDirectAddr = pDirectAddr;
             member.m_pMbaValue = pMbaValue;
         }
@@ -1018,6 +1042,8 @@ gint32 BuildStTypeNode( const ObjPtr& pTypeInfo,
             CStTypeDeclNode* ptd = pTypeNode;
             ptd->m_oTypeRef = { strType, nullptr };
             ptd->m_iTypeId = iType;
+
+            RegStObj( pTypeNode );
 
             if( !pTypeData.IsEmpty() )
                 ptd->m_pTypeData = pTypeData;
@@ -1175,8 +1201,8 @@ gint32 BuildStVarDecls(
         oTypeInfo.GetIntProp( 1, ( guint32& )iType );
 
         // the initializer belongs to the variable; a
-        // string spec keeps its initial text in the type
-        // info, so only an object is taken here
+        // string spec keeps its initial text in the
+        // type info, so only an object is taken here
         ObjPtr pInit;
         gint32 iPropType = -1;
         if( SUCCEEDED( ( ( IConfigDb* )pTypeInfo )->
@@ -1191,18 +1217,16 @@ gint32 BuildStVarDecls(
         oSpec.GetIntPtr( 4, ( guint32*& )pStart );
         oSpec.GetIntPtr( 5, ( guint32*& )pStop );
 
-        // build the type once; pass the parse
-        // context so a named type resolves now
-        // and a forward reference is queued for a
-        // retry
+        // build the type once; pass the parse context
+        // so a named type resolves now and a forward
+        // reference is queued for a retry
         ObjPtr pTypeNode;
         gint32 ret = 0;
         if( iType ==
             stparser::RuleDerived_type_access )
         {
-            // the initializer is the variable's,
-            // so the named type can still be
-            // shared
+            // the initializer is the variable's, so
+            // the named type can still be shared
             ObjPtr pTarget;
             ret = type_decl::ResolveInplaceTypeRef(
                 pctx, strTypeName, pTarget,
@@ -1253,10 +1277,11 @@ gint32 BuildStVarDecls(
         {
             ObjPtr pVar;
             pVar.NewObj( clsid( CStVarDeclNode ) );
+            RegStObj( pVar );
             auto pv = ( CStVarDeclNode* )pVar;
             pv->m_strName = strName;
             pv->m_vecNames = ( *pNames )();
-            pv->m_pType = pTypeNode;
+            pv->m_hType = ptdType->GetHandle();
             pv->m_pInitialValue = pInit;
             pv->m_eCategory = eCategory;
             if( bConstant )
@@ -1323,7 +1348,7 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
 
         CStSymbol* pSym = pScope->m_pSymbol;
         if( pSym == nullptr ||
-            pSym->m_pDeclNode.IsEmpty() )
+            pSym->m_hDeclNode == INVALID_HANDLE )
         {
             ret = -EFAULT;
             break;
@@ -1338,7 +1363,8 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
             clsid( CStMethodDecl ) )
             break;
         */
-        CStPouDeclNode* pfb = pSym->m_pDeclNode;
+        CStPouDeclNode* pfb =
+            GetStObj( pSym->m_hDeclNode );
         if( pfb == nullptr )
         {
             ret = -EFAULT;
@@ -1375,7 +1401,8 @@ gint32 BuildStVarDeclsForCurrentPou( void* pctx,
             }
         case CStVarDeclNode::vcAccess:
             {
-                CStProgramDecl* p = pSym->m_pDeclNode;
+                CStProgramDecl* p =
+                    GetStObj( pSym->m_hDeclNode );
                 if( p )
                 {
                     pvecOut = &p->m_vecAccessVars;
@@ -1435,16 +1462,20 @@ gint32 BuildStExternalVars( void* pctx,
         return 0;
 
     CStSymbol* pPouSym = pScope->m_pSymbol;
-    if( pPouSym->m_pDeclNode.IsEmpty() )
+    if( pPouSym->m_hDeclNode == INVALID_HANDLE )
         return 0;
 
     // only the function block declaration is built
     // today
-    if( pPouSym->m_pDeclNode->GetClsid() !=
+    auto pDeclNode =
+        GetStObj( pPouSym->m_hDeclNode );
+
+    if( !pDeclNode.IsEmpty() && 
+        pDeclNode->GetClsid() !=
         clsid( CStFunctionBlockDecl ) )
         return 0;
 
-    CStFunctionBlockDecl* pPou = pPouSym->m_pDeclNode;
+    CStFunctionBlockDecl* pPou = pDeclNode;
 
     // an external name is resolved in the scope that
     // contains the POU, not in the POU scope: it
@@ -1504,7 +1535,7 @@ gint32 BuildStExternalVars( void* pctx,
             }
 
             CStVarDeclNode* pGlobalVar =
-                pGlobal->m_pDeclNode;
+                GetStObj( pGlobal->m_hDeclNode );
             if( pGlobalVar == nullptr )
             {
                 pCtx->LogWarning( pStart,
@@ -1549,7 +1580,9 @@ gint32 BuildStExternalVars( void* pctx,
                 }
             }
 
-            CStTypeDeclNode* pGlobalType = pGlobalVar->m_pType;
+            CStTypeDeclNode* pGlobalType =
+                GetStObj( pGlobalVar->m_hType );
+
             if( pdt != nullptr && pGlobalType != nullptr &&
                 pdt->IsSymbolResolved() &&
                 pGlobalType->IsSymbolResolved() &&
@@ -1583,10 +1616,10 @@ gint32 BuildStExternalVars( void* pctx,
             auto pe = ( CStVarDeclNode* )pExt;
             pe->m_strName = strName;
             pe->m_vecNames.push_back( strName );
-            if( !pGlobalVar->m_pType.IsEmpty() )
-                pe->m_pType = pGlobalVar->m_pType;
+            if( pGlobalVar->m_hType != INVALID_HANDLE )
+                pe->m_hType = pGlobalVar->m_hType;
             else
-                pe->m_pType = pDeclType;
+                pe->m_hType = pdt->GetHandle();
             pe->m_eCategory = CStVarDeclNode::vcExternal;
             pe->m_bExternal = true;
             pe->m_bConstant = bConstant;
@@ -2127,9 +2160,10 @@ bool CStArrayTypeDeclNode::IsSymbolResolved() const
 
     if( !IsElementaryType( m_iDirectType ) )
     {
-        if( m_pDirectType.IsEmpty() )
+        if( m_hDirectType == INVALID_HANDLE )
             return false;
-        CStTypeDeclNode* pdt = m_pDirectType;
+        CStTypeDeclNode* pdt =
+            GetStObj(m_hDirectType );
         if( !pdt )
             return false;
         if( pdt->GetClsid() ==
@@ -2155,6 +2189,18 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
     // type, such as 'a : ARRAY [1..2] OF a', into
     // a permanent error instead of an endless
     // recursion
+
+    if( IsDerivedType( this->m_iTypeId ) &&
+        IsArrayType( this->m_iDirectType ) )
+    {
+        // a derived type of array
+        auto pObj = GetStObj( m_hDirectType );
+        CStArrayTypeDeclNode* ptd = pObj;
+        if( ptd == nullptr )
+            return -ENOENT;
+        return ptd->ResolveSymbol( pctx, iKind );
+    }
+
     auto iClsid = clsid( CStArrayTypeDeclNode );
     BEGIN_CYCLIC_CHECK( iClsid );
     // resolve the element type: m_oTypeRef.first
@@ -2192,7 +2238,10 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
 
             if( SUCCEEDED( ret ) &&
                 !pDirectType.IsEmpty() )
-                m_pDirectType = pDirectType;
+            {
+                CStAstNodeBase* past = pDirectType;
+                m_hDirectType = past->GetHandle();
+            }
 
             if( !pSym.IsEmpty() )
                 this->m_oTypeRef.second = pSym;
@@ -2200,27 +2249,28 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
             if( iType >= 0 )
                 this->m_iDirectType = iType;
 
-            if( m_pDirectType.IsEmpty() )
+            if( m_hDirectType == INVALID_HANDLE )
             {
                 ret = -EINVAL;
                 break;
             }
         }
 
-        CStTypeDeclNode* pType = m_pDirectType;
+        CStTypeDeclNode* pType =
+            GetStObj( m_hDirectType );
         if( pType )
         {
             // a shared, already complete type (a named struct or
             // an FB) must not be re-entered: resolving it again
             // would mark it invalid.  Only incomplete nodes need
             // a resolving attempt.
-            if( pType->IsSymbolResolved() )
-                ret = 0;
-            else
+            if( !pType->IsSymbolResolved() )
+            {
                 ret = pType->ResolveSymbol(
                     pctx, iKind );
-            if( ERROR( ret ) )
-                break;
+                if( ERROR( ret ) )
+                    break;
+            }
         }
         else
         {
@@ -2273,6 +2323,35 @@ gint32 CStArrayTypeDeclNode::ResolveSymbol(
     return ret;
 }
 
+void CStArrayTypeDeclNode::ReplaceAmbiguousNode(
+    CStTypeDeclNode* pAmbiguous )
+{
+    if( pAmbiguous == nullptr )
+        return;
+
+    auto& rhs = *pAmbiguous;
+    m_pSymbol = rhs.m_pSymbol;
+
+    m_oTypeRef = rhs.m_oTypeRef; 
+    m_pTypeInit = rhs.m_pTypeInit;
+    m_iTypeId = stparser::RuleDerived_type_access;
+    m_iDirectType = stparser::TOK_ARRAY;
+
+    m_iRefRank = rhs.m_iRefRank;
+    m_iState = tsUnresolved;
+
+    m_hDirectType = rhs.m_hDirectType;
+
+    // node for type resolution
+    m_pDtd = rhs.m_pDtd; 
+
+    // overwriting sym's declnode as the last to
+    // avoid releasing rhs unexpectedly.
+    this->SetHandle( rhs.GetHandle() );
+    m_pSymbol->m_hDeclNode = this->GetHandle();
+    this->SetParent( rhs.GetParent() );
+}
+
 gint32 CStStructTypeDeclNode::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
@@ -2285,7 +2364,8 @@ gint32 CStStructTypeDeclNode::ResolveSymbol(
     do{
         for( auto& member : m_vecMembers )
         {
-            CStTypeDeclNode* ptd = member.m_pType;
+            CStTypeDeclNode* ptd =
+                GetStObj( member.m_hType );
             if( ptd == nullptr )
             {
                 ret = -ENOENT;
@@ -2311,7 +2391,13 @@ gint32 CStStructTypeDeclNode::ResolveSymbol(
                 ptd->m_iTypeId == stparser::TOK_REF_TO )
                 continue;
 
-            CStTypeDeclNode* pDirect = ptd->m_pDirectType;
+            CStTypeDeclNode* pDirect =
+                GetStObj( ptd->m_hDirectType );
+            if( pDirect == nullptr )
+            {
+                ret = -EFAULT;
+                break;
+            }
             if( pDirect == ( CStTypeDeclNode* )this )
             {
                 ret = -EINVAL;   // cyclic struct declaration
@@ -2333,7 +2419,7 @@ gint32 CStStructTypeDeclNode::LookupMember(
     {
         if( member.m_strName != strName )
             continue;
-        pType = member.m_pType;
+        pType = GetStObj( member.m_hType );
         // the member is declared, but its type
         // node is not built yet: let the caller
         // retry
@@ -2359,8 +2445,10 @@ gint32 GetPouMemberType(
     // methods/properties use another path
     if( pMember->m_eKind != symVariable )
         return -EINVAL;   
-    CStVarDeclNode* pv = pMember->m_pDeclNode;
-    if( pv == nullptr || pv->m_pType.IsEmpty() )
+    CStVarDeclNode* pv =
+        GetStObj( pMember->m_hDeclNode );
+    if( pv == nullptr ||
+        pv->m_hType == INVALID_HANDLE )
         return -ENOENT;
 
     // a member reached through an instance is part of the FB's
@@ -2382,7 +2470,7 @@ gint32 GetPouMemberType(
         return -EINVAL;
     }
 
-    pType = pv->m_pType;
+    pType = GetStObj( pv->m_hType );
     return 0;
 }
 
@@ -2391,7 +2479,7 @@ gint32 ResolvePouBaseType(
     CStParseContext* pCtx,
     CStPouDeclNode* pfb )
 {
-    if( !pfb->m_pBaseType.IsEmpty() )
+    if( pfb->m_hBaseType != INVALID_HANDLE )
         return 0;
     if( pfb->m_strExtends.empty() )
         return 0;
@@ -2417,17 +2505,19 @@ gint32 ResolvePouBaseType(
     if( ERROR( ret ) )
         return ret;
 
-    if( pBase.IsEmpty() || pBase->m_pDeclNode.IsEmpty() )
+    if( pBase.IsEmpty() ||
+        pBase->m_hDeclNode == INVALID_HANDLE )
         return -ENOENT;
 
+    auto pNode = GetStObj( pBase->m_hDeclNode );
     if( pfb->GetClsid() !=
-        pBase->m_pDeclNode->GetClsid() )
+        pNode->GetClsid() )
     {
         // the type to extend does not match that of
         // the pfb's
         return -EINVAL;
     }
-    pfb->m_pBaseType = pBase->m_pDeclNode;
+    pfb->m_hBaseType = pBase->m_hDeclNode;
     return 0;
 }
 
@@ -2468,11 +2558,12 @@ gint32 LookupClassMember(
             gint32 ret = ResolvePouBaseType( pCtx, pfb );
             if( ERROR( ret ) )
                 return ret;
-            if( !pfb->m_pBaseType.IsEmpty() )
+            if( pfb->m_hBaseType != INVALID_HANDLE )
             {
+                CStTypeDeclNode* ptd = GetStObj(
+                    pfb->m_hBaseType );
                 ret = LookupClassMember( pCtx,
-                    ( CStTypeDeclNode* )pfb->m_pBaseType,
-                    strName, pMemberType, visited );
+                    ptd, strName, pMemberType, visited );
                 // -EINVAL means the base is complete and
                 // has no such member; keep looking
                 if( ret == 0 || ret == -ENOENT )
@@ -2515,7 +2606,8 @@ gint32 LookupIfMember(
                     ret = -ENOENT;
                     break;
                 }
-                CStPouDeclNode* pm = pMember->m_pDeclNode;
+                CStPouDeclNode* pm =
+                    GetStObj( pMember->m_hDeclNode );
                 if( pm && pm->m_pReturnType.IsEmpty() )
                 {
                     ret = -EFAULT;
@@ -2559,7 +2651,7 @@ gint32 LookupIfMember(
                 if( ERROR( ret ) || pIfSym.IsEmpty() ||
                     pIfSym->m_pDefScope == nullptr )
                     return -ENOENT;   // interface not built yet
-                pIf = pIfSym->m_pDeclNode;
+                pIf = GetStObj( pIfSym->m_hDeclNode );
                 if( pIf != nullptr )
                     elem.second = pIf;
             }
@@ -2682,10 +2774,11 @@ bool CStClassDecl::IsSymbolResolved() const
             break;
 
         if( !m_strExtends.empty() &&
-            m_pBaseType.IsEmpty() ) 
+            m_hBaseType == INVALID_HANDLE ) 
             break;
 
-        CStPouDeclNode* pBase = m_pBaseType;
+        CStPouDeclNode* pBase = 
+            GetStObj( m_hBaseType );
         if( pBase == nullptr )
             break;
 
@@ -2796,10 +2889,11 @@ gint32 CStClassDecl::ResolveSymbol(
             break;
 
         if( !m_strExtends.empty() &&
-            m_pBaseType.IsEmpty() ) 
+            m_hBaseType == INVALID_HANDLE ) 
             break;
 
-        CStPouDeclNode* pBase = m_pBaseType;
+        CStPouDeclNode* pBase =
+            GetStObj( m_hBaseType );
         if( pBase == nullptr )
             break;
 
@@ -2828,7 +2922,7 @@ gint32 CStClassDecl::ResolveSymbol(
                     continue;
                 }
                 CStInterfaceDecl* pIf =
-                    pIfSym->m_pDeclNode;
+                    GetStObj( pIfSym->m_hDeclNode );
                 if( pIf == nullptr )
                 {
                     vecErrors.push_back( -EFAULT );
@@ -3385,11 +3479,13 @@ bool CStSymbolicVariableRef::IsSymbolResolved() const
     if( m_bNull || m_bConstant )
         return true;
 
-    if( m_pDeclNode.IsEmpty() )
+    if( m_hDeclNode == INVALID_HANDLE )
         return false;
 
     // the declaration itself must be resolved
-    CStSymbolDeclNode* pDecl = m_pDeclNode;
+    CStSymbolDeclNode* pDecl =
+        GetStObj( m_hDeclNode );
+
     if( pDecl != nullptr &&
         !pDecl->IsSymbolResolved() )
         return false;
@@ -3456,10 +3552,12 @@ gint32 CStSymbolicVariableRef::ResolveSymbol(
 
 bool CStMemberAccessExpr::IsSymbolResolved() const
 {
-    if( m_pDeclNode.IsEmpty() )
+    if( m_hDeclNode == INVALID_HANDLE )
         return false;
 
-    CStSymbolDeclNode* pDecl = m_pDeclNode;
+    CStSymbolDeclNode* pDecl =
+        GetStObj( m_hDeclNode );
+
     if( pDecl != nullptr &&
         !pDecl->IsSymbolResolved() )
         return false;
@@ -3475,7 +3573,7 @@ gint32 CStMemberAccessExpr::ResolveSymbol(
     // TODO: resolve the member in the object's type
     ( void )pctx;
     ( void )iKind;
-    if( m_pDeclNode.IsEmpty() )
+    if( m_hDeclNode == INVALID_HANDLE )
         return -ENOENT;
     return 0;
 }
@@ -3661,7 +3759,7 @@ gint32 CStEnumValueRef::ResolveSymbol(
         auto pCtx = reinterpret_cast
             < CStParseContext* >( pctx );
         auto& ost = pCtx->m_oSymTab;
-        if( m_pDeclNode == nullptr &&
+        if( m_hDeclNode == INVALID_HANDLE &&
             m_strQualified.size() )
         {
             std::vector< stdstr > vecComps =
@@ -3677,16 +3775,18 @@ gint32 CStEnumValueRef::ResolveSymbol(
             if( ERROR( ret ) )
                 break;
 
-            if( m_pDeclNode == nullptr )
-                m_pDeclNode = pDirectType;
-            else if( m_pDeclNode->GetObjId() !=
+            CStAstNodeBase* pAst =
+                GetStObj( m_hDeclNode );
+            if( m_hDeclNode == INVALID_HANDLE )
+                m_hDeclNode = GetStHandle( pDirectType );
+            else if( pAst->GetObjId() !=
                 pDirectType->GetObjId() )
             {
                 ret = ERROR_FALSE;
                 break;
             }
         }
-        else if( m_pDeclNode == nullptr )
+        else if( m_hDeclNode == INVALID_HANDLE )
         {
             // an unqualified enum value used outside its own
             // enum declaration, e.g. 'x : Color := red'
@@ -3700,24 +3800,32 @@ gint32 CStEnumValueRef::ResolveSymbol(
             // ResolveSymbolicRef does not filter symbol
             // kinds, so a variable named like the value
             // could shadow it
+            CStAstNodeBase* pAst =
+                GetStObj( m_hDeclNode );
             if( pSym->m_eKind != symEnumValue ||
-                pSym->m_pDeclNode.IsEmpty() ||
-                pSym->m_pDeclNode->GetClsid() !=
+                pSym->m_hDeclNode == INVALID_HANDLE ||
+                pAst->GetClsid() !=
                     clsid( CStEnumTypeDeclNode ) )
             {
                 ret = ERROR_FALSE;
                 break;
             }
-            m_pDeclNode = pSym->m_pDeclNode;
+            m_hDeclNode = pSym->m_hDeclNode;
         }
 
-        if( m_pDeclNode == nullptr )
+        if( m_hDeclNode == INVALID_HANDLE )
         {
             ret = -ENOENT;
             break;
         }
 
-        CStEnumTypeDeclNode* petd = m_pDeclNode;
+        CStEnumTypeDeclNode* petd =
+            GetStObj( m_hDeclNode );
+        if( petd == nullptr )
+        {
+            ret = -EFAULT;
+            break;
+        }
         auto& vecNames = petd->m_vecValNames;
         size_t i = 0;
         for( ; i < vecNames.size(); i++ )
@@ -3752,7 +3860,7 @@ gint32 CStNamedvalValueRef::ResolveSymbol(
         auto pCtx = reinterpret_cast
             < CStParseContext* >( pctx );
         auto& ost = pCtx->m_oSymTab;
-        if( m_pDeclNode == nullptr &&
+        if( m_hDeclNode == INVALID_HANDLE &&
             m_strQualified.size() )
         {
             std::vector< stdstr > vecComps =
@@ -3769,16 +3877,20 @@ gint32 CStNamedvalValueRef::ResolveSymbol(
             if( ERROR( ret ) )
                 break;
 
-            if( m_pDeclNode == nullptr )
-                m_pDeclNode = pDirectType;
-            else if( m_pDeclNode->GetObjId() !=
+            CStAstNodeBase* pAst =
+                GetStObj( m_hDeclNode );
+
+            if( m_hDeclNode == INVALID_HANDLE )
+                m_hDeclNode =
+                    GetStHandle( pDirectType );
+            else if( pAst->GetObjId() !=
                 pDirectType->GetObjId() )
             {
                 ret = ERROR_FALSE;
                 break;
             }
         }
-        else if( m_pDeclNode == nullptr )
+        else if( m_hDeclNode == INVALID_HANDLE )
         {
             // an unqualified named value, e.g. 'Name' in an
             // initializer
@@ -3792,24 +3904,34 @@ gint32 CStNamedvalValueRef::ResolveSymbol(
             // ResolveSymbolicRef does not filter symbol
             // kinds, so a variable named like the value
             // could shadow it
+
+            CStAstNodeBase* pAst =
+                GetStObj( pSym->m_hDeclNode );
             if( pSym->m_eKind != symNamedValue ||
-                pSym->m_pDeclNode.IsEmpty() ||
-                pSym->m_pDeclNode->GetClsid() !=
+                pSym->m_hDeclNode == INVALID_HANDLE ||
+                pAst->GetClsid() !=
                     clsid( CStNamedvalTypeDeclNode ) )
             {
                 ret = ERROR_FALSE;
                 break;
             }
-            m_pDeclNode = pSym->m_pDeclNode;
+            m_hDeclNode = pSym->m_hDeclNode;
         }
 
-        if( m_pDeclNode == nullptr )
+        if( m_hDeclNode == INVALID_HANDLE )
         {
             ret = -ENOENT;
             break;
         }
 
-        CStNamedvalTypeDeclNode* pntd = m_pDeclNode;
+        CStNamedvalTypeDeclNode* pntd =
+            GetStObj( m_hDeclNode );
+
+        if( pntd == nullptr )
+        {
+            ret = -EFAULT;
+            break;
+        }
         auto& vecNames = pntd->m_vecValNames;
         size_t i = 0;
         for( ; i < vecNames.size(); i++ )

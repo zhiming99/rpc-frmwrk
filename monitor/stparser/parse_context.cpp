@@ -897,6 +897,7 @@ gint32 CStParseContext::DeclareNamespace(
                         m_oSymTab.GetCurrentScope();
                     pScope->m_pSymbol = pSym;
                 }
+                RegStObj( pObj );
                 continue;
             }
             else if( !sv.empty() && bCreate )
@@ -1085,7 +1086,7 @@ ObjPtr ResolveNsPrefix(
                     pNextSym->m_eKind != symNamespace )
                     eStop = pathStopNonNamespace;
             }
-            return pLastNs->m_pDeclNode;
+            return GetStObj( pLastNs->m_hDeclNode );
         }
 
         // If forced absolute or already at root, fail
@@ -1112,7 +1113,8 @@ ObjPtr ResolveNsPrefix(
         if( pGlobal.IsEmpty() ||
             pGlobal->m_pSymbol.IsEmpty() )
             return pResult;
-        return pGlobal->m_pSymbol->m_pDeclNode;
+        return GetStObj(
+            pGlobal->m_pSymbol->m_hDeclNode );
     }
 
     CStScope* pScope = pStartScope;
@@ -1121,7 +1123,8 @@ ObjPtr ResolveNsPrefix(
         if( ( pScope->m_eKind == scopeNamespace ||
             pScope->m_eKind == scopeGlobal ) &&
             !pScope->m_pSymbol.IsEmpty() )
-            return pScope->m_pSymbol->m_pDeclNode;
+            return GetStObj(
+                pScope->m_pSymbol->m_hDeclNode );
         pScope = pScope->m_pParent;
     }
 
@@ -1673,21 +1676,22 @@ gint32 ResolveSymbolicRef(
         std::string strBase;
         bool bHasDecl = false;
         SymPtr pBase;
-        if( !pUnit->m_pDeclNode.IsEmpty() &&
-            ( pUnit->m_pDeclNode->GetClsid() ==
+        ObjPtr pAst = GetStObj( pUnit->m_hDeclNode );
+        if( !pUnit->m_hDeclNode == INVALID_HANDLE &&
+            ( pAst->GetClsid() ==
                 clsid( CStFunctionBlockDecl ) ||
-            pUnit->m_pDeclNode->GetClsid() ==
+            pAst->GetClsid() ==
                 clsid( CStClassDecl ) ) )
         {
             bHasDecl = true;
-            CStClassDecl* pFb = pUnit->m_pDeclNode;
+            CStClassDecl* pFb = pAst;
             if( pFb != nullptr )
             {
                 strBase = pFb->m_strExtends;
-                if( !pFb->m_pBaseType.IsEmpty() )
+                if( pFb->m_hBaseType != INVALID_HANDLE )
                 {
                     CStPouDeclNode* pNode =
-                        pFb->m_pBaseType;
+                        GetStObj( pFb->m_hBaseType );
                     pBase = pNode->m_pSymbol;
                 }
             }
@@ -1938,7 +1942,9 @@ gint32 ResolveTypeToDirectType(
             break;
 
 LBL_RESOLVE_SYMBOL:
-        ObjPtr pNode = pCurSym->m_pDeclNode;
+        ObjPtr pNode = GetStObj(
+            pCurSym->m_hDeclNode );
+
         if( pNode.IsEmpty() )
         {
             ret = -ENOENT;
@@ -2001,7 +2007,8 @@ LBL_RESOLVE_SYMBOL:
                 ptd->m_iDirectType )
                 pDirectType = pNode;
             else
-                pDirectType = ptd->m_pDirectType;
+                pDirectType =
+                    GetStObj( ptd->m_hDirectType );
             break;
         }
 
@@ -2062,7 +2069,7 @@ gint32 ResolveInplaceTypeRef( void* pctx,
     if( ERROR( ret ) )
         return ret;
     if( pSym.IsEmpty() ||
-        pSym->m_pDeclNode.IsEmpty() )
+        pSym->m_hDeclNode == INVALID_HANDLE )
         return -ENOENT;
 
     // an unnamed in-place declaration shares the
@@ -2071,14 +2078,12 @@ gint32 ResolveInplaceTypeRef( void* pctx,
     // resolved and will be replaced by a concrete
     // node, so report a retryable miss instead and let
     // the caller build its own placeholder
-    if( pSym->m_pDeclNode->GetClsid() ==
+    ObjPtr pAst = GetStObj( pSym->m_hDeclNode );
+    pTarget = pAst;
+    if( pAst->GetClsid() ==
          clsid( CStAmbiguousTypeDeclNode ) )
-    {
-        pTarget = pSym->m_pDeclNode;
         return -ENOENT;
-    }
 
-    pTarget = pSym->m_pDeclNode;
     return 0;
 }
 
@@ -2143,7 +2148,8 @@ gint32 ReplaceAmbiguousNode(
         pNode.NewObj( iClsid );
         auto ptd = ( CStTypeDeclNode* )pNode;
         ptd->ReplaceAmbiguousNode( patd );
-        ptd->m_pDtd.Clear();
+        UpdateStObj( pNode );
+        // ptd->m_pDtd.Clear();
 
     }while( 0 );
     return ret;
@@ -2269,6 +2275,9 @@ CStParseContext* GetParseContext()
 
 ObjPtr CStParseContext::GetObject( HANDLE hObj )
 {
+    if( hObj == INVALID_HANDLE )
+        return ObjPtr();
+
     auto pCtx = GetParseContext();
     if( pCtx == nullptr )
         return ObjPtr();
@@ -2292,8 +2301,7 @@ ObjPtr GetStObj( HANDLE hObj )
     return ObjPtr();
 }
 
-gint32 RegStObj(
-    HANDLE hKey, ObjPtr pObj )
+gint32 RegStObj( HANDLE hKey, ObjPtr pObj )
 {
     auto pCtx = GetParseContext();
     if( pCtx )
@@ -2303,19 +2311,42 @@ gint32 RegStObj(
 
 gint32 RegStObj( ObjPtr pObj )
 {
-    auto hKey = NewHandle();
     auto pCtx = GetParseContext();
     if( pCtx )
     {
-        gint32 ret = pCtx->RegisterObject(
-            hKey, pObj );
-        if( ERROR( ret ) )
-            return ret;
-        CAstNodeBase* pNode = pObj;
-        pObj->m_hObj = hKey;
-        return STATUS_SUCCESS;
+        CStAstNodeBase* pNode = pObj;
+        HANDLE hKey = pNode->GetHandle();
+        if( hKey == INVALID_HANDLE )
+        {
+            hKey = NewHandle();
+            gint32 ret = pCtx->RegisterObject(
+                hKey, pObj );
+            if( ERROR( ret ) )
+                return ret;
+        }
+        else if( pObj->GetClsid() == 
+            GetStObj( hKey )->GetClsid() )
+            return STATUS_SUCCESS;
+        return -EEXIST;
     }
     return -EFAULT;
+}
+
+gint32 UpdateStObj( ObjPtr pObj )
+{
+    CStAstNodeBase* pNode = pObj;
+    if( pNode == nullptr )
+        return -EINVAL;
+    return RegStObj(
+        pNode->GetHandle(), pNode );
+}
+
+HANDLE GetStHandle( ObjPtr pObj )
+{
+    CStAstNodeBase* pNode = pObj;
+    if( pNode == nullptr )
+        return INVALID_HANDLE;
+    return pNode->GetHandle();
 }
 
 }

@@ -495,7 +495,7 @@ struct CStParseContext
 
     gint32 RegisterObject( HANDLE hKey, ObjPtr pObj )
     {
-        if( hKey == 0 )
+        if( hKey == INVALID_HANDLE )
             return -EINVAL;
         m_mapObjs[ hKey ] = pObj;
         return 0;
@@ -714,6 +714,8 @@ rpcf::HANDLE NewHandle();
 ObjPtr GetStObj( rpcf::HANDLE hObj );
 gint32 RegStObj( HANDLE hKey, ObjPtr pObj );
 gint32 RegStObj( ObjPtr pObj );
+gint32 UpdateStObj( ObjPtr pObj );
+HANDLE GetStHandle( ObjPtr pObj );
 
 }
 
