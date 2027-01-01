@@ -1312,8 +1312,13 @@ struct CStRefTypeDeclNode :
     // a reference type is known once the referenced type is
     // known; the node itself has no name and no initializer
     // expression to resolve
-    bool IsSymbolResolved() const override
-    { return m_iDirectType != -1; }
+    bool IsSymbolResolved() const override;
+
+    gint32 ResolveSymbol(
+        void* pctx, enumSymKind iKind ) override;
+
+    void ReplaceAmbiguousNode(
+        CStTypeDeclNode* pAmbiguous ) override;
 };
 
 struct CStNamedvalTypeDeclNode :

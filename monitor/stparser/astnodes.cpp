@@ -474,7 +474,8 @@ gint32 BuildStSubrangeTypeNode( const ObjPtr& pTypeInfo,
     // an elementary base type needs no further lookup; a named
     // base type is resolved by ResolveSymbol()
     if( IsDirectType( iBaseType ) )
-        ptd->m_iDirectType = stparser::RuleSubrange_type_decl;
+        ptd->m_iDirectType =
+            stparser::RuleSubrange_type_decl;
 
     return 0;
 }
@@ -760,6 +761,8 @@ gint32 BuildStRefTypeNode( const ObjPtr& pTypeInfo,
     if( pTypeNode.IsEmpty() )
         return -ENOMEM;
 
+    RegStObj( pTypeNode );
+
     CStTypeDeclNode* ptd = pTypeNode;
     if( !pTypeInit.IsEmpty() )
         ptd->m_pTypeInit = pTypeInit;
@@ -770,17 +773,31 @@ gint32 BuildStRefTypeNode( const ObjPtr& pTypeInfo,
     if( !pTypeData.IsEmpty() )
         ptd->m_pTypeData = pTypeData;
 
-    // the referenced type is the element this node refers
-    // to, see BuildStArrayTypeNode
-    if( IsDirectType( iType ) )
+    if( IsDirectType( iType ) ||
+        IsArrayType( iType ) )
         ptd->m_iDirectType = iType;
 
-    // a referenced string keeps its length in a type node of
-    // its own
-    if( IsStringType( iType ) && !pTypeData.IsEmpty() )
+    // a referenced string keeps its length in a type
+    // node of its own
+    if( IsStringType( iType ) &&
+        !pTypeData.IsEmpty() )
     {
         ObjPtr pElemNode;
-        ret = BuildStStringTypeNode( pTypeData, pElemNode );
+        ret = BuildStStringTypeNode(
+            pTypeData, pElemNode );
+        if( ERROR( ret ) )
+            return ret;
+        CStAstNodeBase* past = pElemNode;
+        ptd->m_hDirectType = past->GetHandle();
+    }
+    else if( IsArrayType( iType ) &&
+        !pTypeData.IsEmpty() )
+    {
+        // for extended alternative 
+        // ref_spec: TOK_REF_TO array_spec
+        ObjPtr pElemNode;
+        ret = BuildStArrayTypeNode(
+            pTypeData, pElemNode );
         if( ERROR( ret ) )
             return ret;
         CStAstNodeBase* past = pElemNode;
@@ -2352,6 +2369,56 @@ void CStArrayTypeDeclNode::ReplaceAmbiguousNode(
     this->SetParent( rhs.GetParent() );
 }
 
+bool CStRefTypeDeclNode::IsSymbolResolved() const
+{
+    if( m_iDirectType == -1 )
+        return false;
+
+    if( IsDirectType( m_iDirectType ) )
+        return true;
+
+    ObjPtr pType;
+    if( m_hDirectType != INVALID_HANDLE )
+        pType = GetStObj( m_hDirectType );
+    if( !pType.IsEmpty() )
+    {
+        CStTypeDeclNode* ptd = pType;
+        if( ptd == nullptr )
+            return false;
+        return ptd->IsSymbolResolved();
+    }
+    return false;
+}
+
+void CStRefTypeDeclNode::ReplaceAmbiguousNode(
+    CStTypeDeclNode* pAmbiguous )
+{
+    if( pAmbiguous == nullptr )
+        return;
+
+    auto& rhs = *pAmbiguous;
+    m_pSymbol = rhs.m_pSymbol;
+
+    m_oTypeRef = rhs.m_oTypeRef; 
+    m_pTypeInit = rhs.m_pTypeInit;
+    m_iTypeId = stparser::RuleDerived_type_access;
+    m_iDirectType = rhs.m_iDirectType;
+
+    m_iRefRank = rhs.m_iRefRank;
+    m_iState = tsUnresolved;
+
+    m_hDirectType = rhs.m_hDirectType;
+
+    // node for type resolution
+    m_pDtd = rhs.m_pDtd; 
+
+    // overwriting sym's declnode as the last to
+    // avoid releasing rhs unexpectedly.
+    this->SetHandle( rhs.GetHandle() );
+    m_pSymbol->m_hDeclNode = this->GetHandle();
+    this->SetParent( rhs.GetParent() );
+}
+
 gint32 CStStructTypeDeclNode::ResolveSymbol(
     void* pctx, enumSymKind iKind )
 {
@@ -3729,6 +3796,13 @@ bool CStEnumTypeDeclNode::IsSymbolResolved() const
     if( pExpr == nullptr )
         return true;
     return pExpr->IsSymbolResolved();
+}
+
+
+gint32 CStRefTypeDeclNode::ResolveSymbol(
+    void* pctx, enumSymKind iKind )
+{
+    return ERROR_NOT_IMPL;
 }
 
 bool CStNamedvalTypeDeclNode::IsSymbolResolved() const

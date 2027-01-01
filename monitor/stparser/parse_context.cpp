@@ -1895,8 +1895,8 @@ bool IsDirectType( gint32 iType )
     return false;
 }
 
-bool IsRefType( CStTypeDeclNode* ptd )
-{ return ptd->m_iRefRank > 0; }
+bool IsRefType( gint32 iType )
+{ return iType == stparser::TOK_REF_TO; }
 
 bool IsArrayType( gint32 iType )
 { return iType == stparser::TOK_ARRAY; }
@@ -1935,15 +1935,14 @@ gint32 ResolveTypeToDirectType(
         iType = -1;
 
         ret = ResolveTypeRef( pCtx,
-            vecNames, eKind,
-            pTopScope, pCurSym );
+            vecNames, eKind, pTopScope, pCurSym );
 
         if( ERROR( ret ) )
             break;
 
 LBL_RESOLVE_SYMBOL:
-        ObjPtr pNode = GetStObj(
-            pCurSym->m_hDeclNode );
+        auto& hNode = pCurSym->m_hDeclNode;
+        auto pNode = GetStObj( hNode );
 
         if( pNode.IsEmpty() )
         {
@@ -1960,10 +1959,11 @@ LBL_RESOLVE_SYMBOL:
         if( pSym.IsEmpty() )
             pSym = pCurSym;
 
-        // the node is on the resolving stack. Its identity is
-        // already known, so a reference to it (a REF_TO, which
-        // adds no inline storage) is satisfied; a by-value use
-        // is caught by the caller's state guard
+        // the node is on the resolving stack. Its
+        // identity is already known, so a reference to
+        // it (a REF_TO, which adds no inline storage)
+        // is satisfied; a by-value use is caught by
+        // the caller's state guard
         if( ptd->GetTypeState() ==
             CStTypeDeclNode::tsInProgress )
         {
@@ -1988,18 +1988,26 @@ LBL_RESOLVE_SYMBOL:
         // declared from a direct type
         if( ptd->IsSymbolResolved() )
         {
-            // an array is its own direct type. An alias of an
-            // array keeps m_iTypeId == RuleDerived_type_access
-            // (it is an array, but not declared directly),
-            // which the code generator needs to emit a type
+            // an array is its own direct type. An
+            // alias of an array keeps m_iTypeId ==
+            // RuleDerived_type_access (it is an array,
+            // but not declared directly), which the
+            // code generator needs to emit a type
             // alias rather than an array declaration
             if( ptd->GetClsid() ==
                     clsid( CStArrayTypeDeclNode ) ||
                 IsArrayType( ptd->m_iTypeId ) )
             {
-                iType = stparser::TOK_ARRAY;
+                iType = ptd->m_iTypeId;
                 pDirectType = pNode;
                 break;
+            }
+            else if( ptd->GetClsid() ==
+                clsid( CStRefTypeDeclNode ) )
+            {
+                 iType = stparser::TOK_REF_TO;
+                 pDirectType = pNode;
+                 break;
             }
 
             iType = ptd->m_iDirectType;
@@ -2012,9 +2020,18 @@ LBL_RESOLVE_SYMBOL:
             break;
         }
 
-        if( IsRefType( ptd ) )
+        ret = 0;
+        if( ptd->GetClsid() ==
+            clsid( CStRefTypeDeclNode ) )
         {
-            ret = -ENOENT;
+            iType = stparser::TOK_REF_TO;
+            pDirectType = pNode;
+            break;
+        }
+        else if( IsArrayType( ptd->m_iTypeId ) )
+        {
+            iType = ptd->m_iTypeId;
+            pDirectType = pNode;
             break;
         }
         else if( IsDerivedType( ptd->m_iTypeId ) &&
@@ -2023,15 +2040,7 @@ LBL_RESOLVE_SYMBOL:
             // declared from a derived type W/O direct
             // type initialization
             pCurSym = ptd->m_oTypeRef.second;
-            ret = 0;
             goto LBL_RESOLVE_SYMBOL;
-        }
-        else if( IsArrayType( ptd->m_iTypeId ) )
-        {
-            iType = ptd->m_iTypeId;
-            pDirectType = pNode;
-            ret = 0;
-            break;
         }
 
         if( iType != -1 )
@@ -2102,42 +2111,39 @@ gint32 ReplaceAmbiguousNode(
         EnumClsid iClsid = clsid( Invalid );
         if( IsElementaryType( iDirectType ) )
         {
-            iClsid = 
-                clsid( CStSimpleTypeDeclNode);
+            iClsid = clsid( CStSimpleTypeDeclNode);
         }
         else if( iDirectType ==
             stparser::RuleSubrange_type_decl )
         {
-            iClsid = 
-                clsid( CStSubrangeTypeDeclNode );
+            iClsid = clsid( CStSubrangeTypeDeclNode );
         }
         else if( iDirectType ==
             stparser::RuleEnum_type_decl )
         {
-            iClsid = 
-                clsid( CStEnumTypeDeclNode );
+            iClsid = clsid( CStEnumTypeDeclNode );
         }
         else if( iDirectType == stparser::TOK_STRUCT )
         {
-            iClsid = 
-                clsid( CStStructTypeDeclNode );
+            iClsid = clsid( CStStructTypeDeclNode );
         }
         else if( iDirectType == stparser::TOK_ARRAY )
         {
-            iClsid = 
-                clsid( CStArrayTypeDeclNode );
+            iClsid = clsid( CStArrayTypeDeclNode );
         }
         else if( iDirectType ==
             stparser::TOK_STRING_TYPE ) 
         {
-            iClsid = 
-                clsid( CStStringTypeDeclNode );
+            iClsid = clsid( CStStringTypeDeclNode );
         }
         else if( iDirectType ==
             stparser::RuleNamedval_type_decl ) 
         {
-            iClsid = 
-                clsid( CStNamedvalTypeDeclNode );
+            iClsid = clsid( CStNamedvalTypeDeclNode );
+        }
+        else if( iDirectType == stparser::TOK_REF_TO ) 
+        {
+            iClsid = clsid( CStRefTypeDeclNode );
         }
         else
         {
@@ -2197,8 +2203,8 @@ gint32 ResolveTypeDecl(
                 bPushedHere = true;
             }
 
-            ret = ptd->ResolveSymbol(
-                pctx, symDataType );
+            ret = ptd->ResolveSymbol( pctx,
+                symDataType );
 
             if( SUCCEEDED( ret ) && ptd->GetClsid() ==
                 clsid( CStAmbiguousTypeDeclNode ) )

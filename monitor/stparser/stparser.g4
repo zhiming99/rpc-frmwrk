@@ -3605,7 +3605,7 @@ ref_type_decl returns [ ObjPtr pTypeDecl ]
             auto& ost = pCtx->m_oSymTab;
 
             ObjPtr pNode;
-            ret = stc::type_decl::BuildStTypeNode(
+            ret = stc::type_decl::BuildStRefTypeNode(
                 $rsi.pTypeInfo, pNode );
             if( ERROR( ret ) )
             {
