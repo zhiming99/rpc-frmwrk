@@ -22,8 +22,9 @@ fi
 
 tee /etc/nginx/conf.d/ssl.conf << EOF
 server {
-    listen 443 http2 ssl;
-    listen [::]:443 http2 ssl;
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
 
     server_name example.com;
 
@@ -87,5 +88,8 @@ tee /etc/nginx/default.d/ssl-redirect.conf <<EOF
 return 301 https://\$host\$request_uri/;
 EOF
 
-kill -3 `pidof nginx`
+nginx -s stop || true
+while pidof nginx > /dev/null; do
+  sleep 0.2
+done
 nginx

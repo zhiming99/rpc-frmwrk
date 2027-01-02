@@ -27,6 +27,7 @@
 #include <string>
 #include <filesystem>
 #include <regex>
+#include <strings.h>
 #include "antlr4-runtime.h"
 #include "stlexer.h"
 #include "stparser.h"
@@ -35,7 +36,9 @@
 #include "parse_context.h"
 #include "pragma_expr/pragma_exprLexer.h"
 
-namespace rpcf
+using namespace rpcf;
+extern stc::CStParseContext* g_pParseCtx;
+namespace stc
 {
 
 std::string CStIncludeManager::ResolveIncludePath(
@@ -894,6 +897,7 @@ gint32 CStParseContext::DeclareNamespace(
                         m_oSymTab.GetCurrentScope();
                     pScope->m_pSymbol = pSym;
                 }
+                RegStObj( pObj );
                 continue;
             }
             else if( !sv.empty() && bCreate )
@@ -1082,7 +1086,7 @@ ObjPtr ResolveNsPrefix(
                     pNextSym->m_eKind != symNamespace )
                     eStop = pathStopNonNamespace;
             }
-            return pLastNs->m_pDeclNode;
+            return GetStObj( pLastNs->m_hDeclNode );
         }
 
         // If forced absolute or already at root, fail
@@ -1109,7 +1113,8 @@ ObjPtr ResolveNsPrefix(
         if( pGlobal.IsEmpty() ||
             pGlobal->m_pSymbol.IsEmpty() )
             return pResult;
-        return pGlobal->m_pSymbol->m_pDeclNode;
+        return GetStObj(
+            pGlobal->m_pSymbol->m_hDeclNode );
     }
 
     CStScope* pScope = pStartScope;
@@ -1118,7 +1123,8 @@ ObjPtr ResolveNsPrefix(
         if( ( pScope->m_eKind == scopeNamespace ||
             pScope->m_eKind == scopeGlobal ) &&
             !pScope->m_pSymbol.IsEmpty() )
-            return pScope->m_pSymbol->m_pDeclNode;
+            return GetStObj(
+                pScope->m_pSymbol->m_hDeclNode );
         pScope = pScope->m_pParent;
     }
 
@@ -1209,7 +1215,8 @@ static bool IsSymbolKindMatch(
         return false;
     if( eKind == symUnknown )
         return true;
-    return pSym->m_eKind == eKind;
+    // eKind is a bit mask of acceptable kinds
+    return ( pSym->m_eKind & eKind ) != 0;
 }
 
 gint32 ResolveTypeRef( CStParseContext* pCtx,
@@ -1297,10 +1304,8 @@ gint32 ResolveTypeRef( CStParseContext* pCtx,
     // level by level: at each lexical level its own
     // declarations are tried first, then its USING lists,
     // and only then the enclosing scope is visited.
-    ScopePtr pStartScope = (
-        pCurScope == nullptr ?
-        ost.GetCurrentScope():
-        ScopePtr( pCurScope ) );
+    ScopePtr pStartScope = ( pCurScope == nullptr ?
+        ost.GetCurrentScope(): ScopePtr( pCurScope ) );
     pCurScope = pStartScope;
 
     // Resolve strName through the USING lists of one scope.
@@ -1488,7 +1493,8 @@ static enumRefMatch ResolvePathInScope(
     const std::vector<std::string>& vecNames,
     size_t uStart,
     CStScope* pScope,
-    SymPtr& pSym, gint32& iOffset )
+    SymPtr& pSym, gint32& iOffset,
+    enumSymKind eKind = symUnknown )
 {
     pSym.Clear();
     iOffset = -1;
@@ -1503,9 +1509,20 @@ static enumRefMatch ResolvePathInScope(
         ost.LookupAllLocal( strName, pScope, vecOut );
 
         CStSymbol* pFound = nullptr;
+        bool bLast = ( i + 1 == vecNames.size() );
         for( auto pOut : vecOut )
         {
             if( pOut->m_strName != strName )
+                continue;
+            // an intermediate namespace component is
+            // part of the path, not the target: it
+            // does not have to match the requested
+            // kind mask
+            bool bPathComp = !bLast &&
+                pOut->m_eKind == symNamespace &&
+                pOut->m_pDefScope != nullptr;
+            if( !bPathComp &&
+                !IsSymbolKindMatch( pOut, eKind ) )
                 continue;
             if( pFound == nullptr )
                 pFound = pOut;
@@ -1520,7 +1537,8 @@ static enumRefMatch ResolvePathInScope(
         if( pFound == nullptr )
         {
             // the prefix bound in this scope, but this
-            // component is not a declaration: it is a member
+            // component is not a declaration: it is a
+            // member
             if( pSym.IsEmpty() )
                 return refMatchNone;
             iOffset = ( gint32 )i;
@@ -1533,8 +1551,8 @@ static enumRefMatch ResolvePathInScope(
 
         if( pFound->m_pDefScope == nullptr )
         {
-            // a value-like symbol: the remaining components
-            // are members of its type
+            // a value-like symbol: the remaining
+            // components are members of its type
             iOffset = ( gint32 )( i + 1 );
             return refMatchPartial;
         }
@@ -1544,9 +1562,34 @@ static enumRefMatch ResolvePathInScope(
     return refMatchNone;
 }
 
-gint32 ResolveSymbolicRef( CStParseContext* pCtx,
-    const std::vector<std::string>& vecNames,
-    SymPtr& pSym, gint32& iOffset, CStScope* pCurScope )
+// The nearest enclosing scope owned by a function block or a
+// class, or an empty ScopePtr when the statement is not inside
+// one. 'THIS' and 'SUPER' are only defined there; method and
+// block scopes in between are skipped.
+static ScopePtr FindStMemberScope(
+    ScopePtr pScope )
+{
+    while( !pScope.IsEmpty() )
+    {
+        if( !pScope->m_pSymbol.IsEmpty() )
+        {
+            enumSymKind eKind =
+                pScope->m_pSymbol->m_eKind;
+            if( eKind == symFunctionBlock ||
+                eKind == symClass )
+                return pScope;
+        }
+        pScope = pScope->m_pParent;
+    }
+    return pScope;
+}
+
+gint32 ResolveSymbolicRef(
+    CStParseContext* pCtx,
+    const std::vector<stdstr>& vecNames,
+    SymPtr& pSym, gint32& iOffset,
+    CStScope* pCurScope,
+    enumSymKind eKind )
 {
     pSym.Clear();
     iOffset = -1;
@@ -1565,8 +1608,9 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
         ScopePtr pGlobal = ost.GetGlobalScope();
         if( pGlobal.IsEmpty() )
             return -ENOENT;
-        enumRefMatch eMatch = ResolvePathInScope(
-            ost, vecNames, uStart, pGlobal, pSym, iOffset );
+        auto eMatch = ResolvePathInScope(
+            ost, vecNames, uStart, pGlobal,
+            pSym, iOffset, eKind );
         // refMatchPartial leaves the last matched symbol and
         // the first unresolved component in pSym/iOffset
         if( eMatch == refMatchFull )
@@ -1577,11 +1621,136 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     ScopePtr pScope = ( pCurScope == nullptr ?
         ost.GetCurrentScope() : ScopePtr( pCurScope ) );
 
+    // 'THIS' (case-insensitive) denotes the instance
+    // of the enclosing function block or class. Its
+    // members live in the scope that owns that unit,
+    // not in an inner block scope, so the lookup
+    // starts there and never walks further out.
+    if( strcasecmp( vecNames[ 0 ].c_str(), "THIS" ) == 0 )
+    {
+        ScopePtr pThisScope = FindStMemberScope( pScope );
+
+        // 'THIS' outside an FB or a class is a semantic error:
+        // no later resolving attempt can turn it into a valid
+        // reference
+        if( pThisScope.IsEmpty() )
+            return -EINVAL;
+
+        // bare 'THIS': the instance itself
+        pSym = pThisScope->m_pSymbol;
+        if( vecNames.size() == 1 )
+            return 0;
+
+        enumRefMatch eMatch = ResolvePathInScope(
+            ost, vecNames, 1, pThisScope, pSym, iOffset,
+            eKind );
+        if( eMatch == refMatchFull )
+            return 0;
+        if( eMatch == refMatchPartial )
+            return -ENOENT;
+
+        // the first member did not resolve; report
+        // 'THIS' itself as the bound prefix so the
+        // caller can still tell which instance the
+        // members belong to
+        pSym = pThisScope->m_pSymbol;
+        iOffset = 1;
+        return -ENOENT;
+    }
+
+    // 'SUPER' (case-insensitive) denotes the base
+    // function block or class of the enclosing unit.
+    // The base type name comes from the unit's
+    // declaration, and its members are looked up in
+    // the scope the base type owns.
+    if( strcasecmp( vecNames[ 0 ].c_str(), "SUPER" ) == 0 )
+    {
+        ScopePtr pThisScope =
+            FindStMemberScope( pScope );
+        // 'SUPER' outside an FB or a class is a
+        // semantic error, same as 'THIS'
+        if( pThisScope.IsEmpty() )
+            return -EINVAL;
+
+        SymPtr pUnit = pThisScope->m_pSymbol;
+        std::string strBase;
+        bool bHasDecl = false;
+        SymPtr pBase;
+        ObjPtr pAst = GetStObj( pUnit->m_hDeclNode );
+        if( !pUnit->m_hDeclNode == INVALID_HANDLE &&
+            ( pAst->GetClsid() ==
+                clsid( CStFunctionBlockDecl ) ||
+            pAst->GetClsid() ==
+                clsid( CStClassDecl ) ) )
+        {
+            bHasDecl = true;
+            CStClassDecl* pFb = pAst;
+            if( pFb != nullptr )
+            {
+                strBase = pFb->m_strExtends;
+                if( pFb->m_hBaseType != INVALID_HANDLE )
+                {
+                    CStPouDeclNode* pNode =
+                        GetStObj( pFb->m_hBaseType );
+                    pBase = pNode->m_pSymbol;
+                }
+            }
+        }
+        if( strBase.empty() )
+        {
+            // an FB whose declaration has no EXTENDS
+            // clause can never have a SUPER, so do not
+            // ask the caller to retry; without a
+            // declaration node there is still nothing
+            // to judge, and a class node is not built
+            // yet, so those cases stay retryable
+            return bHasDecl ? -EINVAL : -ENOENT;
+        }
+
+        if( pBase.IsEmpty() )
+        {
+            // the base type is visible where the
+            // derived type is declared, i.e. in the
+            // parent scope of the unit
+            std::vector< std::string > vecBase =
+                ost.BreakdownQualified( strBase );
+            if( vecBase.empty() )
+                return -ENOENT;
+
+            gint32 ret = ResolveTypeRef(
+                pCtx, vecBase, symUnknown,
+                pThisScope->m_pParent, pBase );
+            if( ERROR( ret ) || pBase.IsEmpty() ||
+                pBase->m_pDefScope == nullptr )
+                return -ENOENT;
+        }
+
+        // bare 'SUPER': the base type itself
+        pSym = pBase;
+        if( vecNames.size() == 1 )
+            return 0;
+
+        enumRefMatch eMatch = ResolvePathInScope(
+            ost, vecNames, 1, pBase->m_pDefScope,
+            pSym, iOffset, eKind );
+        if( eMatch == refMatchFull )
+            return 0;
+        if( eMatch == refMatchPartial )
+            return -ENOENT;
+
+        // the first member did not resolve; report
+        // 'SUPER' itself as the bound prefix
+        pSym = pBase;
+        iOffset = 1;
+        return -ENOENT;
+    }
+
     while( !pScope.IsEmpty() )
     {
         // 1. the declarations of this scope
         enumRefMatch eMatch = ResolvePathInScope(
-            ost, vecNames, uStart, pScope, pSym, iOffset );
+            ost, vecNames, uStart, pScope,
+            pSym, iOffset, eKind );
         if( eMatch == refMatchFull )
             return 0;
         if( eMatch == refMatchPartial )
@@ -1641,7 +1810,7 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
                     gint32 iUsingOffset = -1;
                     eMatch = ResolvePathInScope( ost, vecNames,
                         uStart, pNsScope,
-                        pUsingSym, iUsingOffset );
+                        pUsingSym, iUsingOffset, eKind );
                     if( eMatch == refMatchFull )
                     {
                         pSym = pUsingSym;
@@ -1664,9 +1833,12 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     return -ENOENT;
 }
 
-gint32 ResolveSymbolicRef( CStParseContext* pCtx,
+gint32 ResolveSymbolicRef(
+    CStParseContext* pCtx,
     const std::string& strName,
-    SymPtr& pSym, gint32& iOffset, CStScope* pCurScope )
+    SymPtr& pSym, gint32& iOffset,
+    CStScope* pCurScope,
+    enumSymKind eKind )
 {
     pSym.Clear();
     iOffset = -1;
@@ -1679,7 +1851,7 @@ gint32 ResolveSymbolicRef( CStParseContext* pCtx,
         return -EINVAL;
 
     return ResolveSymbolicRef( pCtx, vecNames,
-        pSym, iOffset, pCurScope );
+        pSym, iOffset, pCurScope, eKind );
 }
 
 bool IsCompositeType( gint32 iType )
@@ -1698,6 +1870,7 @@ bool IsCompositeType( gint32 iType )
         stparser::TOK_PROPERTY,
         stparser::TOK_RESOURCE,
         stparser::TOK_TASK,
+        stparser::TOK_METHOD,
     };
     constexpr size_t iSize =
         sizeof( arrTypes )/sizeof( gint32 );
@@ -1711,8 +1884,7 @@ bool IsCompositeType( gint32 iType )
 
 bool IsElementaryType( gint32 iType )
 {
-    return CStParser::IsElementaryType(
-        iType );
+    return CStParser::IsElementaryType( iType );
 }
 
 bool IsDirectType( gint32 iType )
@@ -1726,8 +1898,24 @@ bool IsDirectType( gint32 iType )
 bool IsRefType( gint32 iType )
 { return iType == stparser::TOK_REF_TO; }
 
+bool IsRefType( CObjBase* pObj )
+{
+    if( pObj == nullptr )
+        return false;
+    return pObj->GetClsid() ==
+        clsid( CStRefTypeDeclNode );
+}
+
 bool IsArrayType( gint32 iType )
 { return iType == stparser::TOK_ARRAY; }
+
+bool IsArrayType( CObjBase* pObj )
+{
+    if( pObj == nullptr )
+        return false;
+    return pObj->GetClsid() ==
+        clsid( CStArrayTypeDeclNode );
+}
 
 bool IsDerivedType( gint32 iType )
 {
@@ -1735,12 +1923,18 @@ bool IsDerivedType( gint32 iType )
         stparser::RuleDerived_type_access;
 }
 
+bool IsStringType( gint32 iType )
+{
+    return CStParser::IsStringType( iType );
+}
+
 gint32 ResolveTypeToDirectType(
     CStParseContext* pCtx,
     const std::vector<std::string>& vecNames,
     enumSymKind eKind,
     CStScope* pTopScope,
-    SymPtr& pSym, gint32& iType )
+    SymPtr& pSym, gint32& iType,
+    ObjPtr& pDirectType )
 {
     gint32 ret = 0;
     if( pCtx == nullptr || vecNames.empty() )
@@ -1750,21 +1944,22 @@ gint32 ResolveTypeToDirectType(
         pTopScope =
             pCtx->m_oSymTab.GetCurrentScope();
     }
+    pSym.Clear();
 
     do{
         SymPtr pCurSym;
-        CStTypeDeclNode* ptd1 = nullptr;
         iType = -1;
 
         ret = ResolveTypeRef( pCtx,
-            vecNames, eKind,
-            pTopScope, pCurSym );
+            vecNames, eKind, pTopScope, pCurSym );
 
         if( ERROR( ret ) )
             break;
 
 LBL_RESOLVE_SYMBOL:
-        ObjPtr pNode = pCurSym->m_pDeclNode;
+        auto& hNode = pCurSym->m_hDeclNode;
+        auto pNode = GetStObj( hNode );
+
         if( pNode.IsEmpty() )
         {
             ret = -ENOENT;
@@ -1780,42 +1975,84 @@ LBL_RESOLVE_SYMBOL:
         if( pSym.IsEmpty() )
             pSym = pCurSym;
 
-        // declared from a direct type
-        if( ptd->IsSymbolResolved() )
+        // the node is on the resolving stack. Its
+        // identity is already known, so a reference to
+        // it (a REF_TO, which adds no inline storage)
+        // is satisfied; a by-value use is caught by
+        // the caller's state guard
+        if( ptd->GetTypeState() ==
+            CStTypeDeclNode::tsInProgress )
         {
-            iType = ptd->m_iDirectType;
+            if( IsArrayType( ptd ) ||
+                IsArrayType( ptd->m_iTypeId ) )
+            {
+                iType = stparser::TOK_ARRAY;
+                pDirectType = pNode;
+                break;
+            }
+            if( ptd->m_iDirectType != -1 )
+            {
+                iType = ptd->m_iDirectType;
+                pDirectType = pNode;
+                break;
+            }
+            ret = -ENOENT;
             break;
         }
 
-        // declared from a derived type W/O direct
-        // type initialization
-        if( IsDerivedType( ptd->m_iTypeId ) &&
+        // declared from a direct type
+        if( ptd->IsSymbolResolved() )
+        {
+            // an array is its own direct type. An
+            // alias of an array keeps m_iTypeId ==
+            // RuleDerived_type_access (it is an array,
+            // but not declared directly), which the
+            // code generator needs to emit a type
+            // alias rather than an array declaration
+            if( IsRefType( ptd ) )
+            {
+                 iType = stparser::TOK_REF_TO;
+                 pDirectType = pNode;
+                 break;
+            }
+            else if( ptd->GetClsid() ==
+                clsid( CStArrayTypeDeclNode ) )
+            {
+                iType = ptd->m_iTypeId;
+                pDirectType = pNode;
+                break;
+            }
+
+            iType = ptd->m_iDirectType;
+            if( ptd->m_iTypeId ==
+                ptd->m_iDirectType )
+                pDirectType = pNode;
+            else
+                pDirectType =
+                    GetStObj( ptd->m_hDirectType );
+            break;
+        }
+
+        ret = 0;
+        if( IsRefType( ptd ) ||
+            IsRefType( ptd->m_iTypeId ) )
+        {
+            iType = stparser::TOK_REF_TO;
+            pDirectType = pNode;
+            break;
+        }
+        else if( IsArrayType( ptd ) ||
+            IsArrayType( ptd->m_iTypeId ) )
+        {
+            iType = ptd->m_iTypeId;
+            pDirectType = pNode;
+            break;
+        }
+        else if( IsDerivedType( ptd->m_iTypeId ) &&
             ptd->m_oTypeRef.second != nullptr )
         {
-            pCurSym = ptd->m_oTypeRef.second;
-            ret = 0;
-            goto LBL_RESOLVE_SYMBOL;
-        }
-        else if( IsRefType( ptd->m_iTypeId ) )
-        {
-            if( ptd->m_oTypeRef.second == nullptr )
-                break;
-            pCurSym = ptd->m_oTypeRef.second;
-            if( ptd1 == nullptr )
-            {
-                ptd1 = ptd;
-                ptd1->m_iRefRank = 1;
-            }
-            else
-            {
-                ptd1->m_iRefRank++;
-            }
-            goto LBL_RESOLVE_SYMBOL;
-        }
-        else if( IsArrayType( ptd->m_iTypeId ) )
-        {
-            if( ptd->m_oTypeRef.second == nullptr )
-                break;
+            // declared from a derived type W/O direct
+            // type initialization
             pCurSym = ptd->m_oTypeRef.second;
             goto LBL_RESOLVE_SYMBOL;
         }
@@ -1830,6 +2067,51 @@ LBL_RESOLVE_SYMBOL:
     return ret;
 }
 
+namespace type_decl
+{
+
+gint32 ResolveInplaceTypeRef( void* pctx,
+    const stdstr& strName, ObjPtr& pTarget,
+    enumSymKind eKind )
+{
+    pTarget.Clear();
+    if( pctx == nullptr || strName.empty() )
+        return -ENOENT;
+
+    auto pCtx = reinterpret_cast
+        < CStParseContext* >( pctx );
+    std::vector< stdstr > vecComps =
+        pCtx->m_oSymTab.BreakdownQualified( strName );
+    if( vecComps.empty() )
+        return -EINVAL;
+
+    SymPtr pSym;
+    gint32 ret = ResolveTypeRef( pCtx, vecComps,
+        eKind, pCtx->m_oSymTab.GetCurrentScope(),
+        pSym );
+    if( ERROR( ret ) )
+        return ret;
+    if( pSym.IsEmpty() ||
+        pSym->m_hDeclNode == INVALID_HANDLE )
+        return -ENOENT;
+
+    // an unnamed in-place declaration shares the
+    // declared type's node.  An ambiguous node is a
+    // placeholder for a declaration still being
+    // resolved and will be replaced by a concrete
+    // node, so report a retryable miss instead and let
+    // the caller build its own placeholder
+    ObjPtr pAst = GetStObj( pSym->m_hDeclNode );
+    pTarget = pAst;
+    if( pAst->GetClsid() ==
+         clsid( CStAmbiguousTypeDeclNode ) )
+        return -ENOENT;
+
+    return 0;
+}
+
+}  // namespace type_decl
+
 gint32 ReplaceAmbiguousNode(
     CStParseContext* pCtx,
     CStAmbiguousTypeDeclNode* patd,
@@ -1843,48 +2125,39 @@ gint32 ReplaceAmbiguousNode(
         EnumClsid iClsid = clsid( Invalid );
         if( IsElementaryType( iDirectType ) )
         {
-            iClsid = 
-                clsid( CStSimpleTypeDeclNode);
+            iClsid = clsid( CStSimpleTypeDeclNode);
         }
         else if( iDirectType ==
             stparser::RuleSubrange_type_decl )
         {
-            iClsid = 
-                clsid( CStSubrangeListNode);
+            iClsid = clsid( CStSubrangeTypeDeclNode );
         }
         else if( iDirectType ==
             stparser::RuleEnum_type_decl )
         {
-            iClsid = 
-                clsid( CStEnumTypeDeclNode );
+            iClsid = clsid( CStEnumTypeDeclNode );
         }
         else if( iDirectType == stparser::TOK_STRUCT )
         {
-            iClsid = 
-                clsid( CStStructTypeDeclNode );
+            iClsid = clsid( CStStructTypeDeclNode );
         }
-        else if( iDirectType == stparser::TOK_ARRAY )
+        else if( IsArrayType( iDirectType ) )
         {
-            iClsid = 
-                clsid( CStArrayTypeDeclNode );
+            iClsid = clsid( CStArrayTypeDeclNode );
         }
         else if( iDirectType ==
             stparser::TOK_STRING_TYPE ) 
         {
-            iClsid = 
-                clsid( CStStringTypeDeclNode );
+            iClsid = clsid( CStStringTypeDeclNode );
         }
         else if( iDirectType ==
             stparser::RuleNamedval_type_decl ) 
         {
-            iClsid = 
-                clsid( CStNamedvalTypeDeclNode );
+            iClsid = clsid( CStNamedvalTypeDeclNode );
         }
-        else if( iDirectType ==
-            stparser::TOK_REF_TO ) 
+        else if( IsRefType( iDirectType ) ) 
         {
-            iClsid = 
-                clsid( CStRefTypeDeclNode );
+            iClsid = clsid( CStRefTypeDeclNode );
         }
         else
         {
@@ -1895,7 +2168,8 @@ gint32 ReplaceAmbiguousNode(
         pNode.NewObj( iClsid );
         auto ptd = ( CStTypeDeclNode* )pNode;
         ptd->ReplaceAmbiguousNode( patd );
-        ptd->m_pDtd.Clear();
+        UpdateStObj( pNode );
+        // ptd->m_pDtd.Clear();
 
     }while( 0 );
     return ret;
@@ -1943,8 +2217,8 @@ gint32 ResolveTypeDecl(
                 bPushedHere = true;
             }
 
-            ret = ptd->ResolveSymbol(
-                pctx, symDataType );
+            constexpr auto iKind = symDataType;
+            ret = ptd->ResolveSymbol( pctx, iKind );
 
             if( SUCCEEDED( ret ) && ptd->GetClsid() ==
                 clsid( CStAmbiguousTypeDeclNode ) )
@@ -1956,7 +2230,18 @@ gint32 ResolveTypeDecl(
                     pObj, ptd->m_iDirectType,
                     pNewNode );
                 if( SUCCEEDED( ret ) )
+                {
                     pObj = pNewNode;
+                    // the ambiguous node only resolved
+                    // the type reference; the concrete
+                    // node still has to resolve its
+                    // initializer, the array bounds,
+                    // the member types, etc.
+                    CStTypeDeclNode* pNew = pObj;
+                    if( pNew != nullptr )
+                        ret = pNew->ResolveSymbol(
+                            pctx, symDataType );
+                }
             }
             if( bPushedHere )
                 pdtd->m_pScope->PopUsingArr();
@@ -1964,18 +2249,124 @@ gint32 ResolveTypeDecl(
             return ret;
         });
         ret = func( pObj, pctx );
-        if( ERROR( ret ) )
+        if( ret == -ENOENT )
         {
+            // a forward reference: retry after the
+            // parse.  Read the node back from pObj:
+            // the closure may have replaced it, and
+            // the old node may be gone.
             auto pCtx = reinterpret_cast
                 < CStParseContext* >( pctx );
             auto& ost = pCtx->m_oSymTab;
-            auto pSym = ptd->m_pSymbol;
+            CStTypeDeclNode* pCur = pObj;
+            auto pSym = ( pCur != nullptr ?
+                pCur->m_pSymbol : nullptr );
             ost.AddUnsolved( pObj, func, pSym );
             ret = -EAGAIN;
+        }
+        else if( ERROR( ret ) )
+        {
+            // a permanent failure, e.g. a cyclic type
+            // declaration: report it and do not queue it for
+            // another attempt
+            auto pCtx = reinterpret_cast
+                < CStParseContext* >( pctx );
+            CStTypeDeclNode* pCur = pObj;
+            auto pSym = ( pCur != nullptr ?
+                pCur->m_pSymbol : nullptr );
+            antlr4::Token* pTok = nullptr;
+            stdstr strName;
+            if( pSym != nullptr )
+            {
+                pTok = pSym->m_pStart;
+                strName = pSym->m_strName;
+            }
+            pCtx->LogError( pTok,
+                "Invalid or cyclic type declaration "
+                "'%s'(%d).", strName.c_str(), ret );
         }
 
     }while( 0 );
     return ret;
+}
+
+CStParseContext* GetParseContext()
+{ return g_pParseCtx; }
+
+ObjPtr CStParseContext::GetObject( HANDLE hObj )
+{
+    if( hObj == INVALID_HANDLE )
+        return ObjPtr();
+
+    auto pCtx = GetParseContext();
+    if( pCtx == nullptr )
+        return ObjPtr();
+
+    auto& objMap = pCtx->m_mapObjs;
+    auto itr = objMap.find( hObj );
+    if( itr == objMap.end() )
+        return ObjPtr();
+    return itr->second;
+}
+
+HANDLE g_hStart = 0xFB3D7A27;
+HANDLE NewHandle()
+{ return ++g_hStart; }
+
+ObjPtr GetStObj( HANDLE hObj )
+{
+    auto pCtx = GetParseContext();
+    if( pCtx )
+        return pCtx->GetObject( hObj );
+    return ObjPtr();
+}
+
+gint32 RegStObj( HANDLE hKey, ObjPtr pObj )
+{
+    auto pCtx = GetParseContext();
+    if( pCtx )
+        return pCtx->RegisterObject( hKey, pObj );
+    return -EFAULT;
+}
+
+gint32 RegStObj( ObjPtr pObj )
+{
+    auto pCtx = GetParseContext();
+    if( pCtx )
+    {
+        CStAstNodeBase* pNode = pObj;
+        HANDLE hKey = pNode->GetHandle();
+        if( hKey == INVALID_HANDLE )
+        {
+            hKey = NewHandle();
+            gint32 ret = pCtx->RegisterObject(
+                hKey, pObj );
+            if( ERROR( ret ) )
+                return ret;
+        }
+        else if( pObj->GetClsid() == 
+            GetStObj( hKey )->GetClsid() )
+            return STATUS_SUCCESS;
+        return -EEXIST;
+    }
+    return -EFAULT;
+}
+
+gint32 UpdateStObj( ObjPtr pObj )
+{
+    CStAstNodeBase* pNode = pObj;
+    if( pNode == nullptr )
+        return -EINVAL;
+    return RegStObj(
+        pNode->GetHandle(), pNode );
+}
+
+HANDLE GetStHandle( ObjPtr pObj )
+{
+    CStAstNodeBase* pNode = pObj;
+    if( pNode == nullptr )
+        return INVALID_HANDLE;
+    return pNode->GetHandle();
 }
 
 }

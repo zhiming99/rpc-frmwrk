@@ -24,7 +24,7 @@
  */
 #pragma once
 
-namespace rpcf
+namespace stc
 {
 
 struct CStAstNodeBase :
@@ -35,6 +35,7 @@ struct CStAstNodeBase :
     CStAstNodeBase():super()
     {} 
     CStAstNodeBase* m_pParent = nullptr;
+    HANDLE m_hObj = 0;
 
     // the file index in the include file stack.
     // -1 means the file to parse.
@@ -58,6 +59,12 @@ struct CStAstNodeBase :
 
     virtual std::string GetNodeInfo() const 
     { return ""; }
+
+    HANDLE GetHandle() const
+    { return m_hObj; }
+
+    void SetHandle(
+        HANDLE hObj = INVALID_HANDLE );
 };
 
 

@@ -118,6 +118,7 @@ EXTRA_DIST += \
  $(cpptests)/testypes/maincli.cpp \
  $(cpptests)/testypes/cmdline \
  $(cpptests)/testypes/TestTypesSvcsvr.cpp \
+ $(cpptests)/testypes/TestTypesSvccli.cpp \
  $(cpptests)/rpcfs/actcancel2/ActiveCancelcli.cpp \
  $(cpptests)/rpcfs/actcancel2/ActiveCancelcli.h \
  $(cpptests)/rpcfs/actcancel2/ActiveCancelsvr.cpp \

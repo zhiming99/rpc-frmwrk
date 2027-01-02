@@ -40,7 +40,7 @@ ridlctst.sh updcfg.py.in Dockerfile.in Dockerfile.arm.in Dockerfile \
 Dockerfile.arm buildall-deb.sh.in buildall-deb.sh buildall-fed.sh.in \
 buildall-fed.sh makerpcf.sh  buildall-rasp.sh.in buildall-rasp.sh \
 makerpcf-rasp.sh btinrtst.sh $(testcfgfiles) $(runtime_files) \
-rpcfgtui-zh_CN.po CMakeLists.txt
+rpcfgtui-zh_CN.po CMakeLists.txt initws.sh fusetest.sh initkrb5.sh
 
 locale_rpcfgtui_DATA=rpcfgtui.mo
 locale_rpcfgtuidir=$(localedir)/zh_CN/LC_MESSAGES

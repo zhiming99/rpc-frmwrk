@@ -23,10 +23,23 @@
  */
 
 #include "antlr4-runtime.h"
+#include "defines.h"
+using namespace rpcf;
 #include "stsymtab.h"
+#include "st_parser_ext.h"
 
-namespace rpcf
+namespace stc
 {
+
+bool AllowOverload( enumSymKind iKind )
+{
+    if( iKind & symProperty )
+        return true;
+    return false;
+}
+
+ObjPtr CStSymbol::GetDeclNode() const
+{ return GetStObj( this->m_hDeclNode ); }
 
 gint32 CStScope::AddSymbol( SymPtr pSymbol )
 {
@@ -41,11 +54,16 @@ gint32 CStScope::AddSymbol( SymPtr pSymbol )
         if( pSym == nullptr ||
             pSym->m_strName.empty() )
         {
-            ret = -ENOENT;
+            ret = -EINVAL;
             break;
         }
-        auto& vec = m_mapSymbols[ pSym->m_strName ];
-        if( !vec.empty() )
+        auto& vec =
+            m_mapSymbols[ pSym->m_strName ];
+
+        bool bOverload =
+            AllowOverload( pSym->m_eKind );
+
+        if( !bOverload )
         {
             for( auto elem : vec )
             {
@@ -55,9 +73,9 @@ gint32 CStScope::AddSymbol( SymPtr pSymbol )
                     break;
                 }
             }
+            if( ERROR( ret ) )
+                break;
         }
-        if( ERROR( ret ) )
-            break;
         pSym->m_pScope = this;
         vec.push_back( pSymbol );
     }while( 0 );
@@ -89,7 +107,9 @@ void CStSymbolTable::WalkByKind(
         for( guint32 i = 0; i < vec.size(); ++i )
         {
             CStSymbol* pSym = vec[ i ];
-            if( pSym != nullptr && pSym->m_eKind == eKind )
+            if( pSym != nullptr &&
+                ( eKind == symUnknown ||
+                ( pSym->m_eKind & eKind ) != 0 ) )
                 vecOut.push_back( vec[ i ] );
         }
     }
@@ -208,7 +228,6 @@ gint32 CStSymbolTable::Declare(
     pSym->m_eKind = eKind;
     pSym->m_eCategory = eCategory;
     pSym->m_strTypeName = strTypeName;
-    pSym->m_pDeclNode = pDeclNode;
     gint32 ret = 0;
     ret = pScope->AddSymbol( pSym );
     if( ret == -EEXIST )
@@ -243,31 +262,103 @@ SymPtr CStSymbolTable::DeclareScopeOwner(
     CStSymbol* pSym = pSymbol;
     if( pSym == nullptr )
         return pSymbol;
-    pSym->m_pDefScope =
+    ScopePtr pNewScope =
         PushScope( eScopeKind, strName );
+    pSym->m_pDefScope = pNewScope;
+    // link the new scope back to its owner symbol so code
+    // inside it can tell which unit it belongs to ('THIS',
+    // 'SUPER', duplicate checks, ...)
+    if( !pNewScope.IsEmpty() )
+        pNewScope->m_pSymbol = pSymbol;
     return pSymbol;
 }
 
-void CStSymbolTable::AddUnsolved(
+SymPtr CStSymbolTable::DeclareScopeOwner(
+    enumSymKind eKind,
+    enumScopeKind eScopeKind,
+    const std::string& strName,
+    ObjPtr pDeclNode,
+    const USINGS_ARR& vecUsings )
+{
+    SymPtr pSym = DeclareScopeOwner(
+        eKind, eScopeKind, strName, pDeclNode );
+    if( pSym.IsEmpty() || vecUsings.empty() )
+        return pSym;
+
+    // use the current scope, not
+    // pSym->m_pDefScope: a re-entered namespace
+    // opens a new transient scope that differs
+    // from the one recorded on the symbol
+    ScopePtr pScope = GetCurrentScope();
+    if( !pScope.IsEmpty() )
+        pScope->PushUsingArr( vecUsings );
+    return pSym;
+}
+
+gint32 CStSymbolTable::AddUnsolved(
     ObjPtr pCtx,
     RESOLVE_FUNC resolve,
     CStSymbol* pSym )
 {
+    // a node is queued at most once: its first
+    // closure stays, and its symbol was already
+    // moved to m_queUnresolvedSeq, so a repeated
+    // registration must not push it again
+
+    auto itrMap = m_mapUnresolved.find( pCtx );
+    if( itrMap != m_mapUnresolved.end() )
+        return -EEXIST;
+
     m_mapUnresolved.insert( { pCtx, resolve } );
+
     if( pSym == nullptr )
-        return;
+        return 0;
+
     auto itr = m_vecSymSeq.begin();
     while( itr != m_vecSymSeq.end() )
     {
         CStSymbol* pCurSym = *itr;
         if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
         {
+            // save the pointer before erasing:
+            // the iterator is invalid afterwards
             m_vecSymSeq.erase( itr );
-            m_queUnresovedSeq.push_back( *itr);
+            m_queUnresolvedSeq.push_back( pCurSym );
             break;
         }
         itr++;
     }
+    return 0;
+}
+
+gint32 CStSymbolTable::ReaddUnsolved(
+    ObjPtr pCtx,
+    RESOLVE_FUNC resolve,
+    CStSymbol* pSym )
+{
+    // a node is queued at most once: its first
+    // closure stays, and its symbol was already
+    // moved to m_queUnresolvedSeq, so a repeated
+    // registration must not push it again
+    auto itrMap = m_mapUnresolved.find( pCtx );
+    if( itrMap == m_mapUnresolved.end() )
+        return -ENOENT;
+
+    auto itr = m_queUnresolvedSeq.begin();
+    while( itr != m_queUnresolvedSeq.end() )
+    {
+        CStSymbol* pCurSym = *itr;
+        if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
+        {
+            // save the pointer before erasing:
+            // the iterator is invalid afterwards
+            m_queUnresolvedSeq.erase( itr );
+            m_queUnresolvedSeq.push_back( *itr );
+            break;
+        }
+        itr++;
+    }
+    return 0;
 }
 
 void CStSymbolTable::AddSolved(
@@ -276,14 +367,16 @@ void CStSymbolTable::AddSolved(
     m_mapUnresolved.erase( pCtx );
     if( pSym == nullptr )
         return;
-    auto itr = m_queUnresovedSeq.begin();
-    while( itr != m_queUnresovedSeq.end() )
+    auto itr = m_queUnresolvedSeq.begin();
+    while( itr != m_queUnresolvedSeq.end() )
     {
         CStSymbol* pCurSym = *itr;
         if( pCurSym->m_iSeqNo == pSym->m_iSeqNo )
         {
-            m_queUnresovedSeq.erase( itr );
-            m_vecSymSeq.push_back( *itr);
+            // save the pointer before erasing:
+            // the iterator is invalid afterwards
+            m_queUnresolvedSeq.erase( itr );
+            m_vecSymSeq.push_back( pCurSym );
             break;
         }
         itr++;
@@ -501,11 +594,12 @@ CStSymbolTable::CStSymbolTable()
     pSym->m_strName = GLOBAL_SCOPE_MARK;
     pSym->m_eKind = symNamespace;
     pSym->m_pScope = m_pGlobal;
-    pSym->m_pDeclNode.NewObj(
+    ObjPtr pGlobalNode;
+    pGlobalNode.NewObj(
         clsid( CStNamespaceDecl ) );
-    auto& pNode = pSym->m_pDeclNode;
-    auto pnsd =
-        ( CStNamespaceDecl* )pNode;
+    RegStObj( pGlobalNode );
+    auto pnsd = ( CStNamespaceDecl* )pGlobalNode;
+    pSym->m_hDeclNode = pnsd->GetHandle();
     pnsd->m_pSymbol = pSym;
     m_pGlobal->m_pSymbol = pSym;
 }

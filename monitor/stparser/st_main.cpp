@@ -43,6 +43,7 @@ using namespace rpcf;
 #include "pragma.h"
 
 bool g_bTrace = false;
+CStParseContext* g_pParseCtx;
 
 static gint32 IsValidDir( const char* szDir )
 {
@@ -78,8 +79,9 @@ static FactoryPtr InitClassFactory()
     INIT_MAP_ENTRY( CStUnaryExpr );
     INIT_MAP_ENTRY( CStCallExpr );
     INIT_MAP_ENTRY( CStArgListNode );
-    INIT_MAP_ENTRY( CStArrayAccessExpr );
+    INIT_MAP_ENTRY( CStSubscriptList );
     INIT_MAP_ENTRY( CStMemberAccessExpr );
+    INIT_MAP_ENTRY( CStInvocationExpr );
     INIT_MAP_ENTRY( CStDereferenceExpr );
     INIT_MAP_ENTRY( CStPointerMemberExpr );
     INIT_MAP_ENTRY( CStLValueNode );
@@ -94,11 +96,11 @@ static FactoryPtr InitClassFactory()
 
     // AST Type Nodes
     INIT_MAP_ENTRY( CStConstValueNode );
-    INIT_MAP_ENTRY( CStArrayTypeNode );
-    INIT_MAP_ENTRY( CStStructTypeNode );
     INIT_MAP_ENTRY( CStEnumValueRef );
     INIT_MAP_ENTRY( CStNamedvalValueRef );
     INIT_MAP_ENTRY( CStAmbiguousValueRef );
+    INIT_MAP_ENTRY( CStSymbolicVariableRef );
+
     INIT_MAP_ENTRY( CStDataTypeDeclNode );
     INIT_MAP_ENTRY( CStTypeDeclNode );
     INIT_MAP_ENTRY( CStAmbiguousTypeDeclNode );
@@ -131,9 +133,12 @@ static FactoryPtr InitClassFactory()
     // AST POU Declaration Nodes
     INIT_MAP_ENTRY( CStProgramDecl );
     INIT_MAP_ENTRY( CStFunctionBlockDecl );
-    INIT_MAP_ENTRY( CStFunctionBlockHeaderNode );
     INIT_MAP_ENTRY( CStFunctionDecl );
     INIT_MAP_ENTRY( CStMethodDecl );
+    INIT_MAP_ENTRY( CStClassDecl );
+    INIT_MAP_ENTRY( CStPropertyDecl );
+    INIT_MAP_ENTRY( CStMethodPrototype );
+    INIT_MAP_ENTRY( CStPropertyPrototype );
 
     // AST Other Declaration Nodes
     INIT_MAP_ENTRY( CStNamespaceDecl );
@@ -145,7 +150,7 @@ static FactoryPtr InitClassFactory()
     INIT_MAP_ENTRY( CStAccessDeclNode );
     INIT_MAP_ENTRY( CStAccessDeclListNode );
     INIT_MAP_ENTRY( CStAccessDeclsNode );
-    INIT_MAP_ENTRY( CStGlobalVarDeclListNode );
+    INIT_MAP_ENTRY( CStGlobalVarDeclsNode );
     INIT_MAP_ENTRY( CStConfigDeclNode );
     INIT_MAP_ENTRY( CStDeclsNode );
     INIT_MAP_ENTRY( CStSingleResourceDeclNode );
@@ -163,7 +168,6 @@ static FactoryPtr InitClassFactory()
     INIT_MAP_ENTRY( CStVarConfigListNode );
     INIT_MAP_ENTRY( CStProgConfigListNode );
     INIT_MAP_ENTRY( CStProgConfigNode );
-    INIT_MAP_ENTRY( CStSymbolicVarNode );
     INIT_MAP_ENTRY( CStFbTaskNode );
     INIT_MAP_ENTRY( CStProgCnxnNode );
     INIT_MAP_ENTRY( CStProgConfElemNode );
@@ -223,6 +227,8 @@ int main(int argc, char* argv[])
         return ret;
 
     CStParseContext oCtx;
+    g_pParseCtx = &oCtx;
+
     do{
 
         // Set up the parse context with a symbol table
@@ -321,6 +327,7 @@ int main(int argc, char* argv[])
                 }
                 if( ERROR( ret ) )
                 {
+                    perror( strFile.c_str() );
                     bQuit = true;
                     break;
                 }
@@ -437,6 +444,7 @@ cleanup:
 
     }while( 0 );
 
+    g_pParseCtx = nullptr;
     CoUninitialize();
     return ret;
 }

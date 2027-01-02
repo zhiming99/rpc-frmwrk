@@ -42,7 +42,7 @@
 // Macro placeholder for future gettext string scanning
 #define _(String) dgettext("st_compiler", String)
 
-namespace rpcf
+namespace stc
 {
 
 enum class EnumTypeCategory {
@@ -338,6 +338,12 @@ struct CStParseContext
     CStPragmaFilteringTokenStream*
         m_pMainStream = nullptr;
 
+    gint32 m_iPass = 1;
+    guint32 m_dwWarningCount = 0;
+    guint32 m_dwErrorCount = 0;
+
+    std::unordered_map< rpcf::HANDLE, ObjPtr > m_mapObjs;
+
     // Pending type category - set by listener, read by
     // predicates
     EnumTypeCategory m_iPendingCategory =
@@ -429,8 +435,10 @@ struct CStParseContext
         const char* szMsgId,
         Args... args)
     {
-        // Avoid crashing on corrupted lookahead symbols
-        if (!pToken)
+        // Avoid crashing on corrupted lookahead symbols, and
+        // on diagnostics emitted without a token stream (unit
+        // harnesses)
+        if( !pToken || m_pMainStream == nullptr )
             return;
 
         // Resolve source file tracking layer
@@ -479,8 +487,20 @@ struct CStParseContext
     inline gint32 GetErrorCount() const
     { return m_dwErrorCount; }
 
-    guint32 m_dwWarningCount = 0;
-    guint32 m_dwErrorCount = 0;
+    inline gint32 GetPass() const
+    { return m_iPass; }
+
+    inline gint32 IncPass()
+    { return ++m_iPass; }
+
+    gint32 RegisterObject( HANDLE hKey, ObjPtr pObj )
+    {
+        if( hKey == INVALID_HANDLE )
+            return -EINVAL;
+        m_mapObjs[ hKey ] = pObj;
+        return 0;
+    }
+    ObjPtr GetObject( rpcf::HANDLE hObj );
 };
 
 std::string GetReconstructedText(
@@ -618,6 +638,25 @@ gint32 ResolveTypeRef( CStParseContext* pctx,
  * iOffset >= 0, while a complete miss has an empty pSym and
  * iOffset == -1.
  *
+ * A name whose first component is 'THIS' (case-insensitive)
+ * denotes the instance of the enclosing function block or
+ * class: the remaining components are looked up in the scope
+ * that owns that unit, never in an inner block scope. 'THIS'
+ * alone resolves to the instance symbol. Inside any other unit
+ * (program, function, namespace, ...) -EINVAL is returned,
+ * since 'THIS' can never resolve there.
+ *
+ * A name whose first component is 'SUPER' (case-insensitive)
+ * denotes the base type of the enclosing function block or
+ * class: 'SUPER' alone resolves to the base type symbol and
+ * 'SUPER.member' looks the member up in the scope the base type
+ * owns. The base type name is taken from the EXTENDS clause of
+ * the enclosing unit, and is resolved where that unit is
+ * declared. -ENOENT is returned when the unit or its base type
+ * is not known yet; -EINVAL is returned outside an FB/class and
+ * when the enclosing FB is known to have no EXTENDS clause,
+ * since 'SUPER' can never resolve in those cases.
+ *
  * @param pCtx      the parse context carrying the symbol table
  * @param strName   the identifier or qualified name
  * @param pSym      [out] the resolved symbol, or the last
@@ -626,19 +665,26 @@ gint32 ResolveTypeRef( CStParseContext* pctx,
  *                  component on a partial match, -1 otherwise
  * @param pCurScope the scope to start from, nullptr for the
  *                  current scope
+ * @param eKind     symbol kinds to accept, as a bit mask (see
+ *                  enumSymKind); symUnknown accepts any kind
  * @return 0 on success, -ENOENT when the name is not fully
  *         bound (see pSym/iOffset for a partial match),
- *         -EINVAL on invalid arguments
+ *         -EINVAL on invalid arguments, or for a 'THIS' or
+ *         'SUPER' reference that can never resolve because
+ *         there is no enclosing FB/class (or the FB has no
+ *         EXTENDS clause)
  */
 gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     const std::string& strName,
     SymPtr& pSym, gint32& iOffset,
-    CStScope* pCurScope = nullptr );
+    CStScope* pCurScope = nullptr,
+    enumSymKind eKind = symUnknown );
 
 gint32 ResolveSymbolicRef( CStParseContext* pCtx,
     const std::vector<std::string>& vecNames,
     SymPtr& pSym, gint32& iOffset,
-    CStScope* pCurScope = nullptr );
+    CStScope* pCurScope = nullptr,
+    enumSymKind eKind = symUnknown );
 
 bool IsElementaryType( gint32 iType );
 
@@ -650,7 +696,8 @@ gint32 ResolveTypeToDirectType(
     const std::vector<std::string>& vecNames,
     enumSymKind eKind,
     CStScope* pCurScope,
-    SymPtr& pSym, gint32& iType );
+    SymPtr& pSym, gint32& iType,
+    ObjPtr& pDirectType );
 
 gint32 ReplaceAmbiguousNode(
     CStParseContext* pCtx,
@@ -662,6 +709,15 @@ gint32 ResolveTypeDecl(
     ObjPtr& pObj,
     void* pctx );
 
+CStParseContext* GetParseContext();
+rpcf::HANDLE NewHandle();
+ObjPtr GetStObj( rpcf::HANDLE hObj );
+gint32 RegStObj( HANDLE hKey, ObjPtr pObj );
+gint32 RegStObj( ObjPtr pObj );
+gint32 UpdateStObj( ObjPtr pObj );
+HANDLE GetStHandle( ObjPtr pObj );
+
 }
+
 
 #endif // ST_PARSE_CONTEXT_H

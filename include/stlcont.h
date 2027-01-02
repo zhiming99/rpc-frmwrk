@@ -500,6 +500,21 @@ class CStlObjMap
 
 typedef CAutoPtr< clsid( CStlObjMap ), CStlObjMap > ObjMapPtr;
 
+class CStlStrObjMap
+    : public CStlMap< stdstr, ObjPtr > 
+{
+ 
+    public:
+    typedef CStlMap< stdstr, ObjPtr > super;
+
+    CStlStrObjMap() : super()
+    {
+        SetClassId( clsid( CStlStrObjMap ) );
+    }
+};
+
+typedef CAutoPtr< clsid( CStlStrObjMap ), CStlStrObjMap > SOMapPtr;
+
 class CStlEventMap:
     public CStlMap< EventPtr, gint32 > 
 {
