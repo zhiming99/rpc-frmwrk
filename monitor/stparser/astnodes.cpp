@@ -54,6 +54,8 @@ namespace stc
 bool IsDerivedType( gint32 iType );
 bool IsArrayType( gint32 iType );
 bool IsStringType( gint32 iType );
+bool IsRefType( gint32 iType );
+bool IsRefType( CObjBase* pObj );
 
 // Helper function to join vector of strings
 static std::string JoinStrings(
@@ -662,10 +664,25 @@ gint32 BuildStArrayTypeNode( const ObjPtr& pTypeInfo,
                 ptd->m_hDirectType = past->GetHandle() ;
             }
         }
-        else 
+        else if( IsDerivedType( iType ) )
+        {
+            ptd->m_iTypeId = iType;
+            // array definition is still unknown
+            ptd->m_iDirectType = -1;
+            // the resolving will happen later
+            break;
+        }
+        else if( IsArrayType( iType ) )
+        {
+            ptd->m_iTypeId = iType;
+
+            // array element type is still unknown
+            ptd->m_iDirectType = -1;
+        }
+        else
         {
             // element is of a derived type
-            ptd->m_iTypeId = stparser::TOK_ARRAY;
+            // ptd->m_iTypeId = stparser::TOK_ARRAY;
             // leaving m_iDirectType -1 for the
             // resolving process
             UNREFERENCED( ptd->m_iDirectType );
@@ -708,7 +725,8 @@ gint32 BuildStStringTypeNode( const ObjPtr& pTypeInfo,
     RegStObj( pTypeNode );
     CStTypeDeclNode* ptd = pTypeNode;
     CParamList oTypeInit;
-    ret = oTypeInit.CopyProp( propStTypeInit, pTypeInfo );
+    ret = oTypeInit.CopyProp(
+        propStTypeInit, pTypeInfo );
     if( SUCCEEDED( ret ) )
         ptd->m_pTypeInit = oTypeInit.GetCfg();
 
@@ -768,7 +786,7 @@ gint32 BuildStRefTypeNode( const ObjPtr& pTypeInfo,
         ptd->m_pTypeInit = pTypeInit;
 
     ptd->m_oTypeRef = { strType, nullptr };
-    ptd->m_iTypeId = stparser::TOK_REF_TO;
+    ptd->m_iTypeId = iType;
 
     if( !pTypeData.IsEmpty() )
         ptd->m_pTypeData = pTypeData;
@@ -2371,23 +2389,33 @@ void CStArrayTypeDeclNode::ReplaceAmbiguousNode(
 
 bool CStRefTypeDeclNode::IsSymbolResolved() const
 {
-    if( m_iDirectType == -1 )
-        return false;
-
-    if( IsDirectType( m_iDirectType ) )
+    if( IsDirectType( m_iTypeId ) ||
+        IsArrayType( m_iTypeId ) )
         return true;
 
-    ObjPtr pType;
-    if( m_hDirectType != INVALID_HANDLE )
-        pType = GetStObj( m_hDirectType );
-    if( !pType.IsEmpty() )
-    {
-        CStTypeDeclNode* ptd = pType;
-        if( ptd == nullptr )
-            return false;
-        return ptd->IsSymbolResolved();
-    }
-    return false;
+    bool bRet = false;
+    do{
+        if( IsDerivedType( m_iTypeId ) )
+        {
+            auto& ost = GetParseContext()->m_oSymTab;
+            std::vector< stdstr > vecComps =
+                ost.BreakdownQualified( m_oTypeRef.first );
+            if( vecComps.empty() )
+                break;
+            constexpr auto iKind = ( enumSymKind ) (
+                symDataType | symFunctionBlock |
+                symClass | symInterface );
+            gint32 ret = ResolveTypeRef( pCtx,
+                vecComps, iKind, pScope, pBase );
+            if( ERROR( ret ) )
+            {
+                bRet = false;
+                break;
+            }
+            bRet = true;
+        }
+    }while( 0 );
+    return bRet;
 }
 
 void CStRefTypeDeclNode::ReplaceAmbiguousNode(
@@ -2453,9 +2481,7 @@ gint32 CStStructTypeDeclNode::ResolveSymbol(
             // value is a cyclic declaration. A reference to
             // this struct, e.g. 'r : REF_TO s', adds no
             // inline storage and is legal
-            if( ptd->GetClsid() ==
-                    clsid( CStRefTypeDeclNode ) ||
-                ptd->m_iTypeId == stparser::TOK_REF_TO )
+            if( IsRefType( ptd ) )
                 continue;
 
             CStTypeDeclNode* pDirect =

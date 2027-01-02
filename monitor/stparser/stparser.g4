@@ -5271,6 +5271,7 @@ string_spec returns [ ObjPtr pTypeInfo ]
     : ( t1=TOK_STRING_TYPE | t2=TOK_WSTRING_TYPE | t3=TOK_USTRING_TYPE )
         ( TOK_LBRACKET const_expr TOK_RBRACKET )?
     {
+        // IEC extension: replaced unsigned_int to const_expr
         CParamList oParams;
         if( $t1 )
         {

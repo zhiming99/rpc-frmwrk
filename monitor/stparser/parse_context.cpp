@@ -1898,8 +1898,24 @@ bool IsDirectType( gint32 iType )
 bool IsRefType( gint32 iType )
 { return iType == stparser::TOK_REF_TO; }
 
+bool IsRefType( CObjBase* pObj )
+{
+    if( pObj == nullptr )
+        return false;
+    return pObj->GetClsid() ==
+        clsid( CStRefTypeDeclNode );
+}
+
 bool IsArrayType( gint32 iType )
 { return iType == stparser::TOK_ARRAY; }
+
+bool IsArrayType( CObjBase* pObj )
+{
+    if( pObj == nullptr )
+        return false;
+    return pObj->GetClsid() ==
+        clsid( CStArrayTypeDeclNode );
+}
 
 bool IsDerivedType( gint32 iType )
 {
@@ -1967,8 +1983,7 @@ LBL_RESOLVE_SYMBOL:
         if( ptd->GetTypeState() ==
             CStTypeDeclNode::tsInProgress )
         {
-            if( ptd->GetClsid() ==
-                    clsid( CStArrayTypeDeclNode ) ||
+            if( IsArrayType( ptd ) ||
                 IsArrayType( ptd->m_iTypeId ) )
             {
                 iType = stparser::TOK_ARRAY;
@@ -1994,20 +2009,18 @@ LBL_RESOLVE_SYMBOL:
             // but not declared directly), which the
             // code generator needs to emit a type
             // alias rather than an array declaration
-            if( ptd->GetClsid() ==
-                    clsid( CStArrayTypeDeclNode ) ||
-                IsArrayType( ptd->m_iTypeId ) )
-            {
-                iType = ptd->m_iTypeId;
-                pDirectType = pNode;
-                break;
-            }
-            else if( ptd->GetClsid() ==
-                clsid( CStRefTypeDeclNode ) )
+            if( IsRefType( ptd ) )
             {
                  iType = stparser::TOK_REF_TO;
                  pDirectType = pNode;
                  break;
+            }
+            else if( ptd->GetClsid() ==
+                clsid( CStArrayTypeDeclNode ) )
+            {
+                iType = ptd->m_iTypeId;
+                pDirectType = pNode;
+                break;
             }
 
             iType = ptd->m_iDirectType;
@@ -2021,14 +2034,15 @@ LBL_RESOLVE_SYMBOL:
         }
 
         ret = 0;
-        if( ptd->GetClsid() ==
-            clsid( CStRefTypeDeclNode ) )
+        if( IsRefType( ptd ) ||
+            IsRefType( ptd->m_iTypeId ) )
         {
             iType = stparser::TOK_REF_TO;
             pDirectType = pNode;
             break;
         }
-        else if( IsArrayType( ptd->m_iTypeId ) )
+        else if( IsArrayType( ptd ) ||
+            IsArrayType( ptd->m_iTypeId ) )
         {
             iType = ptd->m_iTypeId;
             pDirectType = pNode;
@@ -2127,7 +2141,7 @@ gint32 ReplaceAmbiguousNode(
         {
             iClsid = clsid( CStStructTypeDeclNode );
         }
-        else if( iDirectType == stparser::TOK_ARRAY )
+        else if( IsArrayType( iDirectType ) )
         {
             iClsid = clsid( CStArrayTypeDeclNode );
         }
@@ -2141,7 +2155,7 @@ gint32 ReplaceAmbiguousNode(
         {
             iClsid = clsid( CStNamedvalTypeDeclNode );
         }
-        else if( iDirectType == stparser::TOK_REF_TO ) 
+        else if( IsRefType( iDirectType ) ) 
         {
             iClsid = clsid( CStRefTypeDeclNode );
         }
@@ -2203,8 +2217,8 @@ gint32 ResolveTypeDecl(
                 bPushedHere = true;
             }
 
-            ret = ptd->ResolveSymbol( pctx,
-                symDataType );
+            constexpr auto iKind = symDataType;
+            ret = ptd->ResolveSymbol( pctx, iKind );
 
             if( SUCCEEDED( ret ) && ptd->GetClsid() ==
                 clsid( CStAmbiguousTypeDeclNode ) )
