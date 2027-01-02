@@ -709,7 +709,7 @@ gint32 ResolveTypeDecl(
     ObjPtr& pObj,
     void* pctx );
 
-inline CStParseContext* GetParseContext();
+CStParseContext* GetParseContext();
 rpcf::HANDLE NewHandle();
 ObjPtr GetStObj( rpcf::HANDLE hObj );
 gint32 RegStObj( HANDLE hKey, ObjPtr pObj );

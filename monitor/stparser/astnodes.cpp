@@ -2393,29 +2393,11 @@ bool CStRefTypeDeclNode::IsSymbolResolved() const
         IsArrayType( m_iTypeId ) )
         return true;
 
-    bool bRet = false;
-    do{
-        if( IsDerivedType( m_iTypeId ) )
-        {
-            auto& ost = GetParseContext()->m_oSymTab;
-            std::vector< stdstr > vecComps =
-                ost.BreakdownQualified( m_oTypeRef.first );
-            if( vecComps.empty() )
-                break;
-            constexpr auto iKind = ( enumSymKind ) (
-                symDataType | symFunctionBlock |
-                symClass | symInterface );
-            gint32 ret = ResolveTypeRef( pCtx,
-                vecComps, iKind, pScope, pBase );
-            if( ERROR( ret ) )
-            {
-                bRet = false;
-                break;
-            }
-            bRet = true;
-        }
-    }while( 0 );
-    return bRet;
+    if( IsDerivedType( m_iTypeId ) &&
+        m_oTypeRef.second != nullptr )
+        return true;
+
+    return false;
 }
 
 void CStRefTypeDeclNode::ReplaceAmbiguousNode(
